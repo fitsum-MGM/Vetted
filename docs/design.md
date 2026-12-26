@@ -1,10 +1,10 @@
-# Challenge Auto-Grader: Design Document
+# Vetted: Design Document
 
 Author: Fitsum · Status: Draft v0.1 · Last updated: November 25, 2026
 
 ## 1. Summary
 
-The Challenge Auto-Grader receives coding-challenge submissions from candidates (GitHub forks and pull requests), runs them in an isolated sandbox against an official test suite, analyzes code quality, computes an explainable score, and reports the result back on the pull request and on a reviewer dashboard.
+Vetted receives coding-challenge submissions from candidates (GitHub forks and pull requests), runs them in an isolated sandbox against an official test suite, analyzes code quality, computes an explainable score, and reports the result back on the pull request and on a reviewer dashboard.
 
 It is a **screening aid for human reviewers**, not an automated hiring decision.
 

@@ -47,7 +47,7 @@ const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_REFRESH_SKEW_SECONDS = 300;
 const DEFAULT_INSTALLATION_ID_TTL_SECONDS = 3600;
 const GITHUB_API_VERSION = '2022-11-28';
-const USER_AGENT = 'challenge-auto-grader';
+const USER_AGENT = 'vetted';
 
 const tokenResponseSchema = z.object({
   token: z.string().min(1),

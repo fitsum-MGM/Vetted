@@ -1,4 +1,4 @@
-# Contributing to Challenge Auto-Grader
+# Contributing to Vetted
 
 Thank you for your interest in contributing. This project is an early release (v0.1), so feedback, bug reports and small fixes are especially welcome.
 

@@ -91,18 +91,18 @@ Copy the temporary HTTPS URL printed by `cloudflared` (referred to below as `htt
 
 In GitHub (**Settings → Developer settings → GitHub Apps → New GitHub App**), configure the following fields:
 
-| Field                                    | Value                                                         |
-| ---------------------------------------- | ------------------------------------------------------------- |
-| GitHub App name                          | `<your-app-name>` (e.g. `challenge-auto-grader-dev-<handle>`) |
-| Homepage URL                             | `https://<tunnel-host>`                                       |
-| Webhook → Active                         | Checked                                                       |
-| Webhook URL                              | `https://<tunnel-host>/webhooks/github`                       |
-| Webhook secret                           | The `GITHUB_WEBHOOK_SECRET` value from your `.env`            |
-| Repository permissions → Commit statuses | **Read and write**                                            |
-| Repository permissions → Pull requests   | **Read and write**                                            |
-| Repository permissions → Contents        | **Read-only**                                                 |
-| Subscribe to events                      | **Pull request**                                              |
-| Where can this GitHub App be installed?  | **Only on this account**                                      |
+| Field                                    | Value                                              |
+| ---------------------------------------- | -------------------------------------------------- |
+| GitHub App name                          | `<your-app-name>` (e.g. `vetted-dev-<handle>`)     |
+| Homepage URL                             | `https://<tunnel-host>`                            |
+| Webhook → Active                         | Checked                                            |
+| Webhook URL                              | `https://<tunnel-host>/webhooks/github`            |
+| Webhook secret                           | The `GITHUB_WEBHOOK_SECRET` value from your `.env` |
+| Repository permissions → Commit statuses | **Read and write**                                 |
+| Repository permissions → Pull requests   | **Read and write**                                 |
+| Repository permissions → Contents        | **Read-only**                                      |
+| Subscribe to events                      | **Pull request**                                   |
+| Where can this GitHub App be installed?  | **Only on this account**                           |
 
 - **Private key:** Only needed when running the worker with repository access or PR feedback (`GITHUB_FEEDBACK_ENABLED=true`). Keep any `.pem` files out of Git (`.gitignore` ignores `*.pem`).
 - **Least privilege:** `Commit statuses: Read and write` and `Pull requests: Read and write` are used for posting `grader/auto-review` commit statuses and the single PR feedback comment (see [docs/feedback.md](./feedback.md)). If you never enable feedback, `Pull requests: Read-only` is sufficient.

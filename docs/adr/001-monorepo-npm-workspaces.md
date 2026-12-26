@@ -4,7 +4,7 @@ Status: Accepted
 
 ## Context
 
-The Challenge Auto-Grader consists of three runtime applications (`apps/api`, `apps/worker`, `apps/dashboard`) and multiple shared domain libraries (`shared`, `auth`, `db`, `queue`, `sandbox`, `runners`, `scoring`, `feedback`, `similarity`, `github`). These components share strict TypeScript types, Zod schemas, database models, and queue contracts.
+Vetted consists of three runtime applications (`apps/api`, `apps/worker`, `apps/dashboard`) and multiple shared domain libraries (`shared`, `auth`, `db`, `queue`, `sandbox`, `runners`, `scoring`, `feedback`, `similarity`, `github`). These components share strict TypeScript types, Zod schemas, database models, and queue contracts.
 
 ## Decision
 

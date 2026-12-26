@@ -55,7 +55,7 @@ export interface GithubWriteClient {
 const DEFAULT_API_BASE_URL = 'https://api.github.com';
 const DEFAULT_TIMEOUT_MS = 10_000;
 const GITHUB_API_VERSION = '2022-11-28';
-const USER_AGENT = 'challenge-auto-grader';
+const USER_AGENT = 'vetted';
 
 const OWNER_PATTERN = /^[A-Za-z0-9-]{1,39}$/;
 const REPO_PATTERN = /^[A-Za-z0-9_.-]{1,100}$/;

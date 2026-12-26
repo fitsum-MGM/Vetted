@@ -5,7 +5,7 @@ Date: 2026-11-30
 
 ## Context
 
-The Challenge Auto-Grader receives GitHub `pull_request` events over the public internet and turns valid deliveries into queued `submissions` rows. Because GitHub webhook payloads are unauthenticated until verified and contain attacker-controlled strings (usernames, repository names, titles, branch names), the intake boundary must:
+Vetted receives GitHub `pull_request` events over the public internet and turns valid deliveries into queued `submissions` rows. Because GitHub webhook payloads are unauthenticated until verified and contain attacker-controlled strings (usernames, repository names, titles, branch names), the intake boundary must:
 
 - Authenticate every webhook delivery against the exact raw HTTP bytes before any JSON parsing or database work.
 - Handle duplicate and concurrent deliveries idempotently without race conditions.
