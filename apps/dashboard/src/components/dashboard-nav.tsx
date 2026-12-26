@@ -33,7 +33,7 @@ export function DashboardNav({
         <div className={styles.headerInner}>
           <div className={styles.brandGroup}>
             <Link href="/submissions" className={styles.brand}>
-              Challenge Auto-Grader
+              Vetted
             </Link>
             <nav className={styles.navLinks} aria-label="Main navigation">
               <Link href="/submissions" className={styles.navLink}>

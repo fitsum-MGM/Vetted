@@ -2,7 +2,7 @@
 
 ## Project status
 
-Challenge Auto-Grader is an early release (v0.1). It has not been independently security-reviewed. Do not run untrusted code with it in production unless you accept the risks described in the [README](README.md#security--residual-risk-disclosure).
+Vetted is an early release (v0.1). It has not been independently security-reviewed. Do not run untrusted code with it in production unless you accept the risks described in the [README](README.md#security--residual-risk-disclosure).
 
 ## Supported versions
 
@@ -12,7 +12,7 @@ Only the latest release and the `main` branch receive security fixes.
 
 **Please do not open a public issue for a security problem.**
 
-Report it privately using GitHub's [private vulnerability reporting](https://github.com/fitsum-MGM/challenge-auto-grader/security/advisories/new) (the "Security" tab, then "Report a vulnerability").
+Report it privately using GitHub's [private vulnerability reporting](https://github.com/fitsum-MGM/Vetted/security/advisories/new) (the "Security" tab, then "Report a vulnerability").
 
 Please include:
 

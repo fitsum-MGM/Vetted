@@ -5,7 +5,7 @@ Date: 2026-12-01
 
 ## Context
 
-The Challenge Auto-Grader executes untrusted candidate submissions during automated grading. The sandbox layer must:
+Vetted executes untrusted candidate submissions during automated grading. The sandbox layer must:
 
 - Enforce strict resource limits (CPU, memory, PIDs, wall-clock timeout, output size, `/tmp` size) and isolation controls (`--network none`, `--read-only`, `--cap-drop ALL`, `no-new-privileges`, unprivileged UID/GID).
 - Inspect exact container exit state (`State.OOMKilled`, `ExitCode`) after a run completes or is killed.

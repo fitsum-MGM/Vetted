@@ -87,7 +87,7 @@ export async function checkRepositorySize(
         headers: {
           Accept: 'application/vnd.github+json',
           Authorization: `Bearer ${token}`,
-          'User-Agent': 'challenge-auto-grader',
+          'User-Agent': 'vetted',
           'X-GitHub-Api-Version': '2022-11-28',
         },
         signal: AbortSignal.timeout(timeoutMs),

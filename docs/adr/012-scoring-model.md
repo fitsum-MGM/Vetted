@@ -5,7 +5,7 @@ Date: 2026-12-03
 
 ## Context
 
-The Challenge Auto-Grader evaluates untrusted candidate submissions in isolated Docker sandboxes and produces a structured `HarnessReport` alongside runner `findings`. The scoring layer must turn those signals into an explainable, reproducible score that:
+Vetted evaluates untrusted candidate submissions in isolated Docker sandboxes and produces a structured `HarnessReport` alongside runner `findings`. The scoring layer must turn those signals into an explainable, reproducible score that:
 
 - Remains accurate and fair while `quality` and `documentation` analysis are deferred to Phase 10.
 - Distinguishes candidate-caused failures (such as failing tests or missing entrypoints) from infrastructure or harness failures.

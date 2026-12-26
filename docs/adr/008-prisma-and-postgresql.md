@@ -5,7 +5,7 @@ Date: 2026-11-27
 
 ## Context
 
-The Challenge Auto-Grader needs durable storage for challenges, candidates, submissions, grading runs, scored results, similarity flags, reviewer/admin accounts, and an audit log.
+Vetted needs durable storage for challenges, candidates, submissions, grading runs, scored results, similarity flags, reviewer/admin accounts, and an audit log.
 
 The persistence layer must enforce:
 

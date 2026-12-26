@@ -1,5 +1,5 @@
 {
-  "name": "challenge-auto-grader",
+  "name": "vetted",
   "private": true,
   "workspaces": [
     "packages/*",

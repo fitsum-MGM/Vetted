@@ -1,4 +1,4 @@
-# Challenge Auto-Grader
+# Vetted
 
 > **Status: early release (v0.1).** Not yet independently security-reviewed. The default `demo` mode does not execute submitted code.
 
