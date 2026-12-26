@@ -46,9 +46,26 @@ describe('webhook delivery replay store', () => {
     expect(ttl).toBeLessThanOrEqual(86_400);
   });
 
+  it('releases a claimed delivery ID so it can be claimed again', async () => {
+    const store = createWebhookDeliveryReplayStore(testQueue.queue, 86_400);
+    const deliveryId = randomUUID();
+    const key = `${WEBHOOK_DELIVERY_KEY_PREFIX}${deliveryId}`;
+    createdKeys.push(key);
+
+    expect(await store.claimDelivery(deliveryId)).toBe(true);
+    expect(await store.claimDelivery(deliveryId)).toBe(false);
+
+    await store.releaseDelivery(deliveryId);
+
+    expect(await store.claimDelivery(deliveryId)).toBe(true);
+  });
+
   it('rejects non-UUID delivery IDs before touching Redis', async () => {
     const store = createWebhookDeliveryReplayStore(testQueue.queue, 86_400);
     await expect(store.claimDelivery('not-a-uuid')).rejects.toThrow(
+      'Invalid delivery ID: expected UUID',
+    );
+    await expect(store.releaseDelivery('not-a-uuid')).rejects.toThrow(
       'Invalid delivery ID: expected UUID',
     );
   });

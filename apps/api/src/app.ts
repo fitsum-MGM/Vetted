@@ -302,6 +302,24 @@ export function createApp(options?: CreateAppOptions): express.Express {
           return;
         }
 
+        let deliveryClaimed = false;
+        const releaseDeliveryClaim = async (): Promise<void> => {
+          if (!deliveryClaimed || !webhook.replayStore) {
+            return;
+          }
+          try {
+            await webhook.replayStore.releaseDelivery(deliveryId);
+          } catch (releaseErr: unknown) {
+            webhook.logger.error(
+              {
+                deliveryId,
+                errorType: releaseErr instanceof Error ? releaseErr.name : 'Error',
+              },
+              'Failed to release webhook delivery replay claim',
+            );
+          }
+        };
+
         if (webhook.replayStore) {
           if (deliveryId === 'invalid') {
             webhook.logger.info(
@@ -335,6 +353,8 @@ export function createApp(options?: CreateAppOptions): express.Express {
             res.status(200).json({ status: 'duplicate_delivery' });
             return;
           }
+
+          deliveryClaimed = true;
         }
 
         if (!req.is('application/json')) {
@@ -486,6 +506,7 @@ export function createApp(options?: CreateAppOptions): express.Express {
                 },
                 'Failed to enqueue submission job',
               );
+              await releaseDeliveryClaim();
               res.status(500).json({ error: 'internal_error' });
               return;
             }
@@ -512,6 +533,7 @@ export function createApp(options?: CreateAppOptions): express.Express {
             },
             'Database error processing GitHub pull_request webhook',
           );
+          await releaseDeliveryClaim();
           res.status(500).json({ error: 'internal_error' });
         }
       },

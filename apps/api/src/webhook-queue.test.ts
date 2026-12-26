@@ -1,4 +1,4 @@
-import { createHmac } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { createServer } from 'node:net';
 import {
   assertTestDatabaseUrl,
@@ -10,6 +10,7 @@ import {
   assertTestRedisUrl,
   createSubmissionQueue,
   createTestSubmissionQueue,
+  createWebhookDeliveryReplayStore,
   type SubmissionEnqueuer,
   type TestSubmissionQueue,
 } from '@grader/queue';
@@ -364,6 +365,166 @@ describe('POST /webhooks/github queue integration', () => {
       expect(JSON.stringify(res.body)).not.toContain(unreachableUrl);
     } finally {
       await unreachableQueue.close();
+    }
+  });
+
+  it('releases the replay claim on database failure so redelivery is processed', async () => {
+    await createRegisteredChallenge();
+    const enqueueMock = vi.fn<SubmissionEnqueuer['enqueue']>().mockResolvedValue(undefined);
+    const replayStore = createWebhookDeliveryReplayStore(testQueue.queue);
+    const deliveryId = randomUUID();
+    const app = createApp({
+      webhook: {
+        db,
+        secret: WEBHOOK_SECRET,
+        logger: createSilentLogger(),
+        queue: { enqueue: enqueueMock },
+        replayStore,
+      },
+    });
+
+    const payload = buildPullRequestPayload();
+    const createSpy = vi
+      .spyOn(db.submission, 'create')
+      .mockRejectedValueOnce(new Error('simulated database failure'));
+
+    try {
+      const failed = await sendSignedWebhook(app, payload, { deliveryId });
+      expect(failed.status).toBe(500);
+      expect(failed.body).toEqual({ error: 'internal_error' });
+      expect(await db.submission.count()).toBe(0);
+      expect(enqueueMock).not.toHaveBeenCalled();
+
+      createSpy.mockRestore();
+
+      const redelivery = await sendSignedWebhook(app, payload, { deliveryId });
+      expect(redelivery.status).toBe(202);
+      expect(redelivery.body).toEqual({ status: 'accepted' });
+
+      const submissions = await db.submission.findMany();
+      expect(submissions).toHaveLength(1);
+      expect(enqueueMock).toHaveBeenCalledTimes(1);
+      expect(enqueueMock).toHaveBeenCalledWith(submissions[0].id);
+    } finally {
+      createSpy.mockRestore();
+      await replayStore.releaseDelivery(deliveryId);
+    }
+  });
+
+  it('releases claim on enqueue failure so redelivery enqueues once', async () => {
+    await createRegisteredChallenge();
+    const enqueueMock = vi
+      .fn<SubmissionEnqueuer['enqueue']>()
+      .mockRejectedValueOnce(new Error('Redis connection refused'))
+      .mockResolvedValueOnce(undefined);
+    const replayStore = createWebhookDeliveryReplayStore(testQueue.queue);
+    const deliveryId = randomUUID();
+    const app = createApp({
+      webhook: {
+        db,
+        secret: WEBHOOK_SECRET,
+        logger: createSilentLogger(),
+        queue: { enqueue: enqueueMock },
+        replayStore,
+      },
+    });
+
+    const payload = buildPullRequestPayload();
+
+    try {
+      const failed = await sendSignedWebhook(app, payload, { deliveryId });
+      expect(failed.status).toBe(500);
+      expect(failed.body).toEqual({ error: 'internal_error' });
+      expect(await db.submission.count()).toBe(1);
+
+      const redelivery = await sendSignedWebhook(app, payload, { deliveryId });
+      expect(redelivery.status).toBe(202);
+      expect(redelivery.body).toEqual({ status: 'accepted' });
+
+      const submissions = await db.submission.findMany();
+      expect(submissions).toHaveLength(1);
+      expect(enqueueMock).toHaveBeenCalledTimes(2);
+      expect(enqueueMock).toHaveBeenNthCalledWith(1, submissions[0].id);
+      expect(enqueueMock).toHaveBeenNthCalledWith(2, submissions[0].id);
+    } finally {
+      await replayStore.releaseDelivery(deliveryId);
+    }
+  });
+
+  it('logs release failure and returns 500 when release fails on enqueue error', async () => {
+    await createRegisteredChallenge();
+    const { logger, entries } = createCapturingLogger();
+    const enqueueMock = vi
+      .fn<SubmissionEnqueuer['enqueue']>()
+      .mockRejectedValueOnce(new Error('Redis enqueue failed'));
+    const replayStore = createWebhookDeliveryReplayStore(testQueue.queue);
+    const releaseSpy = vi
+      .spyOn(replayStore, 'releaseDelivery')
+      .mockRejectedValueOnce(new Error('Redis delete failed'));
+    const deliveryId = randomUUID();
+    const app = createApp({
+      webhook: {
+        db,
+        secret: WEBHOOK_SECRET,
+        logger,
+        queue: { enqueue: enqueueMock },
+        replayStore,
+      },
+    });
+
+    try {
+      const failed = await sendSignedWebhook(app, buildPullRequestPayload(), { deliveryId });
+      expect(failed.status).toBe(500);
+      expect(failed.body).toEqual({ error: 'internal_error' });
+      expect(releaseSpy).toHaveBeenCalledTimes(1);
+      expect(releaseSpy).toHaveBeenCalledWith(deliveryId);
+
+      const releaseError = entries.find(
+        (entry) =>
+          entry.level === 'error' &&
+          entry.msg === 'Failed to release webhook delivery replay claim',
+      );
+      expect(releaseError).toBeDefined();
+      expect(releaseError?.obj).toMatchObject({ deliveryId, errorType: 'Error' });
+      expect(JSON.stringify(entries)).not.toContain('Redis delete failed');
+    } finally {
+      releaseSpy.mockRestore();
+      await replayStore.releaseDelivery(deliveryId);
+    }
+  });
+
+  it('still rejects redelivery of a successful delivery as duplicate', async () => {
+    await createRegisteredChallenge();
+    const enqueueMock = vi.fn<SubmissionEnqueuer['enqueue']>().mockResolvedValue(undefined);
+    const replayStore = createWebhookDeliveryReplayStore(testQueue.queue);
+    const releaseSpy = vi.spyOn(replayStore, 'releaseDelivery');
+    const deliveryId = randomUUID();
+    const app = createApp({
+      webhook: {
+        db,
+        secret: WEBHOOK_SECRET,
+        logger: createSilentLogger(),
+        queue: { enqueue: enqueueMock },
+        replayStore,
+      },
+    });
+
+    const payload = buildPullRequestPayload();
+
+    try {
+      const first = await sendSignedWebhook(app, payload, { deliveryId });
+      expect(first.status).toBe(202);
+      expect(first.body).toEqual({ status: 'accepted' });
+
+      const second = await sendSignedWebhook(app, payload, { deliveryId });
+      expect(second.status).toBe(200);
+      expect(second.body).toEqual({ status: 'duplicate_delivery' });
+      expect(await db.submission.count()).toBe(1);
+      expect(enqueueMock).toHaveBeenCalledTimes(1);
+      expect(releaseSpy).not.toHaveBeenCalled();
+    } finally {
+      releaseSpy.mockRestore();
+      await replayStore.releaseDelivery(deliveryId);
     }
   });
 });
