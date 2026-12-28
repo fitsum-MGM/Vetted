@@ -695,7 +695,7 @@ describe('worker scoring and persistence', () => {
     await runSeed(db);
 
     const challenges = await db.challenge.findMany();
-    expect(challenges).toHaveLength(3);
+    expect(challenges).toHaveLength(1);
     for (const challenge of challenges) {
       const cfg = challenge.config as { scoring?: unknown };
       expect(cfg.scoring).toEqual(DEFAULT_SCORING_CONFIG);

@@ -32,12 +32,23 @@ describe('runSeed', () => {
     await db.$disconnect();
   });
 
-  it('creates 3 challenges and 1 reviewer user on an empty database', async () => {
+  it('creates 1 challenge (node-crud) and 1 reviewer user on an empty database by default', async () => {
     const summary = await runSeed(db);
 
-    expect(summary).toEqual({ challenges: 3, users: 1 });
-    expect(await db.challenge.count()).toBe(3);
+    expect(summary).toEqual({ challenges: 1, users: 1 });
+    expect(await db.challenge.count()).toBe(1);
     expect(await db.user.count()).toBe(1);
+
+    const challenges = await db.challenge.findMany();
+    expect(challenges.map((c) => c.runnerType)).toEqual(['node-crud']);
+  });
+
+  it('also seeds go-api when includeGoTasksApi is true', async () => {
+    const summary = await runSeed(db, { includeGoTasksApi: true });
+
+    expect(summary).toEqual({ challenges: 2, users: 1 });
+    const challenges = await db.challenge.findMany({ orderBy: { repo: 'asc' } });
+    expect(challenges.map((c) => c.runnerType)).toEqual(['go-api', 'node-crud']);
   });
 
   it('is idempotent when run twice and preserves row ids', async () => {

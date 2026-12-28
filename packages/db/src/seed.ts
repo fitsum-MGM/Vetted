@@ -55,18 +55,6 @@ const SAMPLE_CHALLENGES = [
     runnerType: 'node-crud',
     config: SAMPLE_CONFIG,
   },
-  {
-    name: 'React Tabs Challenge',
-    repo: 'example-org/react-tabs-challenge',
-    runnerType: 'react',
-    config: SAMPLE_CONFIG,
-  },
-  {
-    name: 'Go CRUD Challenge',
-    repo: 'example-org/go-crud-challenge',
-    runnerType: 'go',
-    config: SAMPLE_CONFIG,
-  },
 ] as const;
 
 const GO_TASKS_API_CHALLENGE = {
