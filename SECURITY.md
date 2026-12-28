@@ -37,7 +37,7 @@ These are documented risks and not new findings:
 
 - Standard Docker containers share the host kernel. A kernel vulnerability could allow escape. See the README for the recommended mitigations (dedicated worker host, gVisor or Firecracker).
 - Login rate-limit counters are kept in memory per API process.
-- Some dependency advisories (`effect`, `mysql2`) come from Prisma's own tooling and are still open. They are tracked and will be fixed when Prisma publishes updates. This project uses PostgreSQL, not MySQL.
+- Transitive advisories in Prisma's tooling (`effect` and `mysql2`, used only via `prisma@7.10.1`; this project uses PostgreSQL, not MySQL) are mitigated via exact root `package.json` `overrides` (`effect` `3.22.6`, `mysql2` `3.26.6`) to avoid a breaking major upgrade to Prisma 8. Remove these overrides once the project upgrades to a Prisma release whose own dependencies resolve patched versions of `effect` (`>3.22.0`) and `mysql2` (`>3.24.6`).
 
 ## Good-faith research
 
