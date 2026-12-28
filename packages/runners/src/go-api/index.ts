@@ -258,6 +258,8 @@ export function createGoApiRunner(options: CreateGoApiRunnerOptions): GoApiRunne
       command: ['go', 'test', '-v', '-json', '-count=1', './...'],
       workspaceDir: ctx.workspaceDir,
       networkMode: { kind: 'none' },
+      // `go test` compiles and executes *.test binaries under /tmp, so only this phase opts into exec tmpfs.
+      allowExecTmp: true,
       env: {
         CGO_ENABLED: '0',
         GOPROXY: 'off',

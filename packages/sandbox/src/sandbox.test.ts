@@ -160,6 +160,50 @@ describe('sandbox unit tests', () => {
         }
       }
     });
+
+    it('keeps /tmp noexec by default and allows exec only when allowExecTmp is true', () => {
+      const defaults = buildDockerArgs(
+        {
+          image: 'node:26-slim',
+          command: ['node', '-v'],
+          workspaceDir: '/tmp/ws',
+        },
+        'grader-sandbox-abcdef0123456789',
+      );
+      expect(defaults[defaults.indexOf('--tmpfs') + 1]).toBe(
+        '/tmp:rw,noexec,nosuid,nodev,size=64m',
+      );
+
+      const explicitFalse = buildDockerArgs(
+        {
+          image: 'node:26-slim',
+          command: ['node', '-v'],
+          workspaceDir: '/tmp/ws',
+          allowExecTmp: false,
+        },
+        'grader-sandbox-abcdef0123456789',
+      );
+      expect(explicitFalse[explicitFalse.indexOf('--tmpfs') + 1]).toBe(
+        '/tmp:rw,noexec,nosuid,nodev,size=64m',
+      );
+
+      const execTmp = buildDockerArgs(
+        {
+          image: 'golang:1.23-alpine',
+          command: ['go', 'test', './...'],
+          workspaceDir: '/tmp/ws',
+          limits: { tmpfsMb: 128 },
+          allowExecTmp: true,
+        },
+        'grader-sandbox-abcdef0123456789',
+      );
+      expect(execTmp[execTmp.indexOf('--tmpfs') + 1]).toBe('/tmp:rw,exec,nosuid,nodev,size=128m');
+      expect(execTmp[execTmp.indexOf('--network') + 1]).toBe('none');
+      expect(execTmp).toContain('--read-only');
+      expect(execTmp[execTmp.indexOf('--cap-drop') + 1]).toBe('ALL');
+      expect(execTmp[execTmp.indexOf('--security-opt') + 1]).toBe('no-new-privileges');
+      expect(execTmp[execTmp.indexOf('--user') + 1]).toBe('65534:65534');
+    });
   });
 
   describe('input validation', () => {
@@ -186,6 +230,7 @@ describe('sandbox unit tests', () => {
       ['missing workspaceDir', { workspaceDir: '/nonexistent/sandbox/dir/xyz' }],
       ['file instead of directory', { workspaceDir: '' }],
       ['symlink escaping root', { workspaceDir: '' }],
+      ['non-boolean allowExecTmp', { allowExecTmp: 'yes' as unknown as boolean }],
     ])('rejects %s with SandboxInputError without spawning', async (label, override) => {
       const fakeBinDir = mkdtempSync(join(tmpdir(), 'sandbox-fake-bin-'));
       const markerFile = join(fakeBinDir, 'spawned');
@@ -213,6 +258,7 @@ describe('sandbox unit tests', () => {
             command: override.command ?? ['node', '-v'],
             workspaceDir,
             env: override.env,
+            allowExecTmp: override.allowExecTmp,
           }),
         ).rejects.toThrow(SandboxInputError);
       } finally {

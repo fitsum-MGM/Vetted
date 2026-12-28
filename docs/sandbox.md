@@ -32,23 +32,23 @@ Before spawning `docker`, `@grader/sandbox` validates all inputs in `packages/sa
 
 Every container is created with `buildDockerArgs()` using the following flags:
 
-| Control                       | Docker Flag                                                       | Purpose                                                                      |
-| ----------------------------- | ----------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| Network & DNS isolation       | `--network none`                                                  | Blocks all outbound/inbound TCP/UDP traffic and DNS lookups.                 |
-| Read-only rootfs              | `--read-only`                                                     | Prevents writes to `/`, `/etc`, `/usr`, etc.                                 |
-| Read-only workspace           | `--mount type=bind,src=<dir>,dst=/workspace,readonly`             | Prevents candidate code from mutating `/workspace`.                          |
-| Non-exec bounded `/tmp`       | `--tmpfs /tmp:rw,noexec,nosuid,nodev,size=<n>m`                   | Allows temporary files without execution, setuid, or device nodes.           |
-| Unprivileged user             | `--user 65534:65534`                                              | Runs as `nobody:nogroup` inside the container.                               |
-| Drop all capabilities         | `--cap-drop ALL`                                                  | Removes all Linux capabilities.                                              |
-| Block privilege escalation    | `--security-opt no-new-privileges`                                | Prevents `setuid`/`setgid` or file capability elevation.                     |
-| IPC isolation                 | `--ipc none`                                                      | Blocks shared memory / IPC with host or other containers.                    |
-| Init & reaping                | `--init`                                                          | Reaps zombie processes cleanly.                                              |
-| No implicit image pulls       | `--pull never`                                                    | Fails fast if the expected image is missing locally.                         |
-| Memory + swap cap             | `--memory <n>m --memory-swap <n>m`                                | Disables swap headroom; triggers cgroup OOM kill on excess allocation.       |
-| CPU cap                       | `--cpus <n>`                                                      | Caps CPU time available to the container.                                    |
-| Process cap                   | `--pids-limit <n>`                                                | Stops fork/process bombs.                                                    |
-| Open files / core / file size | `--ulimit nofile=256:256 --ulimit core=0 --ulimit fsize=67108864` | Caps file descriptors, disables core dumps, caps single file size at 64 MiB. |
-| Labeling                      | `--label grader.sandbox=1`                                        | Enables targeted stale-container cleanup via `removeStaleSandboxes()`.       |
+| Control                       | Docker Flag                                                       | Purpose                                                                                                                                                                                      |
+| ----------------------------- | ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Network & DNS isolation       | `--network none`                                                  | Blocks all outbound/inbound TCP/UDP traffic and DNS lookups.                                                                                                                                 |
+| Read-only rootfs              | `--read-only`                                                     | Prevents writes to `/`, `/etc`, `/usr`, etc.                                                                                                                                                 |
+| Read-only workspace           | `--mount type=bind,src=<dir>,dst=/workspace,readonly`             | Prevents candidate code from mutating `/workspace`.                                                                                                                                          |
+| Non-exec bounded `/tmp`       | `--tmpfs /tmp:rw,noexec,nosuid,nodev,size=<n>m`                   | Allows temporary files without execution, setuid, or device nodes (only `go-api`'s `go test` phase opts into `exec` via `allowExecTmp: true`; see [ADR-014](adr/014-go-test-exec-tmpfs.md)). |
+| Unprivileged user             | `--user 65534:65534`                                              | Runs as `nobody:nogroup` inside the container.                                                                                                                                               |
+| Drop all capabilities         | `--cap-drop ALL`                                                  | Removes all Linux capabilities.                                                                                                                                                              |
+| Block privilege escalation    | `--security-opt no-new-privileges`                                | Prevents `setuid`/`setgid` or file capability elevation.                                                                                                                                     |
+| IPC isolation                 | `--ipc none`                                                      | Blocks shared memory / IPC with host or other containers.                                                                                                                                    |
+| Init & reaping                | `--init`                                                          | Reaps zombie processes cleanly.                                                                                                                                                              |
+| No implicit image pulls       | `--pull never`                                                    | Fails fast if the expected image is missing locally.                                                                                                                                         |
+| Memory + swap cap             | `--memory <n>m --memory-swap <n>m`                                | Disables swap headroom; triggers cgroup OOM kill on excess allocation.                                                                                                                       |
+| CPU cap                       | `--cpus <n>`                                                      | Caps CPU time available to the container.                                                                                                                                                    |
+| Process cap                   | `--pids-limit <n>`                                                | Stops fork/process bombs.                                                                                                                                                                    |
+| Open files / core / file size | `--ulimit nofile=256:256 --ulimit core=0 --ulimit fsize=67108864` | Caps file descriptors, disables core dumps, caps single file size at 64 MiB.                                                                                                                 |
+| Labeling                      | `--label grader.sandbox=1`                                        | Enables targeted stale-container cleanup via `removeStaleSandboxes()`.                                                                                                                       |
 
 ### 3. Resource Limits (Defaults and Hard Maxima)
 
@@ -92,19 +92,23 @@ When grading a submission that runs an untrusted server (e.g., an HTTP API), `ru
 - **Why a runner may only join its own containers:** `networkMode: { kind: 'container', name }` requires `name` to match `/^grader-sandbox-[a-f0-9]{16}$/` and to be present in the runner instance's active `Set` of started containers (removed on `stop()`). This prevents callers or compromised inputs from joining arbitrary Docker containers (such as Postgres, Redis, or host-networked services).
 - **Lifecycle & watchdog:** Inputs for both containers are validated before either starts. If the server exits before the harness starts, the harness is skipped (`harness: null`, `server.exitedEarly: true`). A watchdog stops the server after `harness.limits.timeoutMs + 10s`, and `finally` always kills and removes the server container.
 
-## Pulling the Sandbox Image
+## Pulling the Sandbox Images
 
-Because the runner sets `--pull never`, the sandbox image must be pulled onto the worker host (and CI runner) ahead of time:
+Because the runner sets `--pull never`, the sandbox images must be pulled onto the worker host (and CI runner) ahead of time:
 
 ```bash
 docker pull node:26-slim
+docker pull golang:1.23-alpine
 ```
 
-Verify it is present locally:
+Verify they are present locally:
 
 ```bash
 docker image ls node:26-slim
+docker image ls golang:1.23-alpine
 ```
+
+> **Note (`go-api` external modules):** External Go modules are not supported yet because the sandbox keeps `--network none` during `install()` (`go mod download`). Only stdlib-only Go submissions run end-to-end today. See [ADR-014](adr/014-go-test-exec-tmpfs.md).
 
 ## Running the Test Suites
 

@@ -173,6 +173,7 @@ describe('GoApiRunner', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].image).toBe('golang:1.23-alpine');
     expect(calls[0].command).toEqual(['go', 'mod', 'download']);
+    expect(calls[0].allowExecTmp).toBeUndefined();
     expect(calls[0].env).toMatchObject({
       GOPROXY: 'https://proxy.golang.org,direct',
       CGO_ENABLED: '0',
@@ -214,6 +215,7 @@ describe('GoApiRunner', () => {
 
     expect(calls).toHaveLength(1);
     expect(calls[0].networkMode).toEqual({ kind: 'none' });
+    expect(calls[0].allowExecTmp).toBe(true);
     expect(calls[0].command).toEqual(['go', 'test', '-v', '-json', '-count=1', './...']);
     expect(calls[0].env).toMatchObject({
       CGO_ENABLED: '0',
@@ -356,7 +358,7 @@ describe('Go lint, complexity, hygiene, and documentation analysis', () => {
       ].join('\n'),
     );
 
-    const { sandbox } = makeMockSandbox((input) => {
+    const { sandbox, calls } = makeMockSandbox((input) => {
       if (input.command[0] === 'gofmt') {
         return makeSandboxResult({ stdout: 'main.go\n' });
       }
@@ -370,6 +372,9 @@ describe('Go lint, complexity, hygiene, and documentation analysis', () => {
       { workspaceDir: dir },
       { sandbox, baseImage: 'golang:1.23-alpine' },
     );
+
+    expect(calls).toHaveLength(2);
+    expect(calls.every((c) => c.allowExecTmp === undefined)).toBe(true);
 
     expect(result.lint.warningCount).toBe(1);
     expect(result.lint.errorCount).toBe(1);

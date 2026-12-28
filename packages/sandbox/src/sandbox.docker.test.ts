@@ -135,6 +135,32 @@ describe.runIf(process.env.SANDBOX_TESTS === '1')('sandbox Docker integration te
     });
   });
 
+  it('keeps /tmp mounted noexec by default', async () => {
+    const script = `
+      const fs = require('node:fs');
+      const { spawnSync } = require('node:child_process');
+      fs.writeFileSync('/tmp/probe.sh', '#!/bin/sh\\necho ran\\n', { mode: 0o755 });
+      const res = spawnSync('/tmp/probe.sh', { encoding: 'utf8' });
+      console.log(JSON.stringify({
+        errorCode: res.error ? res.error.code : null,
+        status: res.status,
+        stdout: res.stdout ?? null,
+      }));
+    `;
+    const res = await runner.run({
+      image: IMAGE,
+      command: ['node', '-e', script],
+      workspaceDir,
+    });
+
+    expect(res.exitCode).toBe(0);
+    expect(JSON.parse(res.stdout.trim())).toEqual({
+      errorCode: 'EACCES',
+      status: null,
+      stdout: null,
+    });
+  });
+
   it('runs as UID 65534 with zero effective capabilities', async () => {
     const script = `
       const fs = require('node:fs');

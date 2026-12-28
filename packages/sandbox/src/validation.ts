@@ -143,6 +143,9 @@ export function validateRunInput(
   realRoot: string,
 ): { realWorkspaceDir: string; effectiveLimits: EffectiveSandboxLimits; clamped: boolean } {
   validateNetworkMode(input.networkMode);
+  if (input.allowExecTmp !== undefined && typeof input.allowExecTmp !== 'boolean') {
+    throw new SandboxInputError('Invalid sandbox allowExecTmp: must be a boolean');
+  }
   if (
     typeof input.image !== 'string' ||
     input.image.startsWith('-') ||
@@ -263,6 +266,8 @@ export function buildDockerArgs(
   const networkMode = validateNetworkMode(input.networkMode);
   const networkValue = networkMode.kind === 'container' ? `container:${networkMode.name}` : 'none';
 
+  const tmpfsExecFlag = input.allowExecTmp === true ? 'exec' : 'noexec';
+
   const args: string[] = [
     '--name',
     containerName,
@@ -290,7 +295,7 @@ export function buildDockerArgs(
     '--ulimit',
     `fsize=${FSIZE_LIMIT_BYTES}`,
     '--tmpfs',
-    `/tmp:rw,noexec,nosuid,nodev,size=${effective.tmpfsMb}m`,
+    `/tmp:rw,${tmpfsExecFlag},nosuid,nodev,size=${effective.tmpfsMb}m`,
     '--user',
     '65534:65534',
     '--ipc',
