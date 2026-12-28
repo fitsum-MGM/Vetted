@@ -319,25 +319,22 @@ describe('worker scoring and persistence', () => {
     let callsRetry = 0;
     const retryHandler = makeHandlerForRunner(() => {
       callsRetry += 1;
-      if (callsRetry === 1) {
-        return Promise.resolve({
-          outcome: 'completed',
-          report: makeReport({
-            tests: [
-              {
-                id: 't1',
-                requirement: 'REQ-1',
-                level: 'required',
-                status: 'failed',
-                durationMs: 10,
-                code: 'timeout',
-              },
-            ],
-          }),
-          findings: [],
-        });
-      }
-      return Promise.resolve({ outcome: 'completed', report: makeReport(), findings: [] });
+      return Promise.resolve({
+        outcome: 'completed',
+        report: makeReport({
+          tests: [
+            {
+              id: 't1',
+              requirement: 'REQ-1',
+              level: 'required',
+              status: callsRetry === 1 ? 'failed' : 'passed',
+              durationMs: 10,
+              ...(callsRetry === 1 ? { code: 'timeout' } : {}),
+            },
+          ],
+        }),
+        findings: [],
+      });
     }, logger);
 
     await processSubmission({ db, handler: retryHandler, logger }, { submissionId: subRetry.id });
@@ -703,5 +700,390 @@ describe('worker scoring and persistence', () => {
       const cfg = challenge.config as { scoring?: unknown };
       expect(cfg.scoring).toEqual(DEFAULT_SCORING_CONFIG);
     }
+  });
+
+  describe('per-test flaky detection and attempt selection', () => {
+    it('flags swapped results with equal passed counts as flaky and keeps the first attempt on a tie', async () => {
+      const { submission } = await seedSubmission();
+      const { logger } = makeCapturingLogger();
+      let calls = 0;
+      const handler = makeHandlerForRunner(() => {
+        calls += 1;
+        return Promise.resolve({
+          outcome: 'completed',
+          report: makeReport({
+            tests:
+              calls === 1
+                ? [
+                    {
+                      id: 't1',
+                      requirement: 'REQ-1',
+                      level: 'required',
+                      status: 'passed',
+                      durationMs: 5,
+                    },
+                    {
+                      id: 't2',
+                      requirement: 'REQ-2',
+                      level: 'required',
+                      status: 'error',
+                      durationMs: 5,
+                      code: 'timeout',
+                    },
+                  ]
+                : [
+                    {
+                      id: 't1',
+                      requirement: 'REQ-1',
+                      level: 'required',
+                      status: 'failed',
+                      durationMs: 5,
+                      code: 'status_mismatch',
+                    },
+                    {
+                      id: 't2',
+                      requirement: 'REQ-2',
+                      level: 'required',
+                      status: 'passed',
+                      durationMs: 5,
+                    },
+                  ],
+          }),
+          findings: [],
+        });
+      }, logger);
+
+      await processSubmission({ db, handler, logger }, { submissionId: submission.id });
+      const run = await db.gradingRun.findFirstOrThrow({ where: { submissionId: submission.id } });
+      const parsed = parseStoredRunnerOutput(run.runnerOutput);
+      const result = await db.result.findUniqueOrThrow({ where: { runId: run.id } });
+      const retryAttempt = (result.quality as { retryAttempt?: Record<string, unknown> })
+        .retryAttempt;
+
+      expect(calls).toBe(2);
+      expect(parsed.attempts).toHaveLength(2);
+      expect(parsed.selectedAttempt).toBe(0);
+      expect(retryAttempt).toMatchObject({
+        flakyDetected: true,
+        changedTestIds: ['t1', 't2'],
+      });
+    });
+
+    it('selects the retry when a temporary failure recovers and no test regresses', async () => {
+      const { submission } = await seedSubmission();
+      const { logger } = makeCapturingLogger();
+      let calls = 0;
+      const handler = makeHandlerForRunner(() => {
+        calls += 1;
+        return Promise.resolve({
+          outcome: 'completed',
+          report: makeReport({
+            tests:
+              calls === 1
+                ? [
+                    {
+                      id: 't1',
+                      requirement: 'REQ-1',
+                      level: 'required',
+                      status: 'passed',
+                      durationMs: 5,
+                    },
+                    {
+                      id: 't2',
+                      requirement: 'REQ-2',
+                      level: 'required',
+                      status: 'skipped',
+                      durationMs: 0,
+                      code: 'budget_exceeded',
+                    },
+                  ]
+                : [
+                    {
+                      id: 't1',
+                      requirement: 'REQ-1',
+                      level: 'required',
+                      status: 'passed',
+                      durationMs: 5,
+                    },
+                    {
+                      id: 't2',
+                      requirement: 'REQ-2',
+                      level: 'required',
+                      status: 'passed',
+                      durationMs: 5,
+                    },
+                  ],
+          }),
+          findings: [],
+        });
+      }, logger);
+
+      await processSubmission({ db, handler, logger }, { submissionId: submission.id });
+      const run = await db.gradingRun.findFirstOrThrow({ where: { submissionId: submission.id } });
+      const parsed = parseStoredRunnerOutput(run.runnerOutput);
+      const result = await db.result.findUniqueOrThrow({ where: { runId: run.id } });
+      const retryAttempt = (result.quality as { retryAttempt?: Record<string, unknown> })
+        .retryAttempt;
+
+      expect(parsed.selectedAttempt).toBe(1);
+      expect(retryAttempt).toMatchObject({
+        flakyDetected: true,
+        changedTestIds: ['t2'],
+      });
+    });
+
+    it('keeps the first attempt when an assertion failure passes on retry', async () => {
+      const { submission } = await seedSubmission();
+      const { logger } = makeCapturingLogger();
+      let calls = 0;
+      const handler = makeHandlerForRunner(() => {
+        calls += 1;
+        return Promise.resolve({
+          outcome: 'completed',
+          report: makeReport({
+            tests:
+              calls === 1
+                ? [
+                    {
+                      id: 't1',
+                      requirement: 'REQ-1',
+                      level: 'required',
+                      status: 'error',
+                      durationMs: 5,
+                      code: 'timeout',
+                    },
+                    {
+                      id: 't2',
+                      requirement: 'REQ-2',
+                      level: 'required',
+                      status: 'failed',
+                      durationMs: 5,
+                      code: 'status_mismatch',
+                    },
+                  ]
+                : [
+                    {
+                      id: 't1',
+                      requirement: 'REQ-1',
+                      level: 'required',
+                      status: 'passed',
+                      durationMs: 5,
+                    },
+                    {
+                      id: 't2',
+                      requirement: 'REQ-2',
+                      level: 'required',
+                      status: 'passed',
+                      durationMs: 5,
+                    },
+                  ],
+          }),
+          findings: [],
+        });
+      }, logger);
+
+      await processSubmission({ db, handler, logger }, { submissionId: submission.id });
+      const run = await db.gradingRun.findFirstOrThrow({ where: { submissionId: submission.id } });
+      const parsed = parseStoredRunnerOutput(run.runnerOutput);
+      const result = await db.result.findUniqueOrThrow({ where: { runId: run.id } });
+      const retryAttempt = (result.quality as { retryAttempt?: Record<string, unknown> })
+        .retryAttempt;
+
+      expect(parsed.selectedAttempt).toBe(0);
+      expect(retryAttempt).toMatchObject({
+        flakyDetected: true,
+        changedTestIds: ['t1', 't2'],
+      });
+    });
+
+    it('selects the lower-scoring retry when a previously passing test fails on retry', async () => {
+      const { submission } = await seedSubmission();
+      const { logger } = makeCapturingLogger();
+      let calls = 0;
+      const handler = makeHandlerForRunner(() => {
+        calls += 1;
+        return Promise.resolve({
+          outcome: 'completed',
+          report: makeReport({
+            tests:
+              calls === 1
+                ? [
+                    {
+                      id: 't1',
+                      requirement: 'REQ-1',
+                      level: 'required',
+                      status: 'passed',
+                      durationMs: 5,
+                    },
+                    {
+                      id: 't2',
+                      requirement: 'REQ-2',
+                      level: 'required',
+                      status: 'passed',
+                      durationMs: 5,
+                    },
+                    {
+                      id: 't3',
+                      requirement: 'REQ-3',
+                      level: 'required',
+                      status: 'error',
+                      durationMs: 5,
+                      code: 'timeout',
+                    },
+                  ]
+                : [
+                    {
+                      id: 't1',
+                      requirement: 'REQ-1',
+                      level: 'required',
+                      status: 'failed',
+                      durationMs: 5,
+                      code: 'status_mismatch',
+                    },
+                    {
+                      id: 't2',
+                      requirement: 'REQ-2',
+                      level: 'required',
+                      status: 'passed',
+                      durationMs: 5,
+                    },
+                    {
+                      id: 't3',
+                      requirement: 'REQ-3',
+                      level: 'required',
+                      status: 'error',
+                      durationMs: 5,
+                      code: 'timeout',
+                    },
+                  ],
+          }),
+          findings: [],
+        });
+      }, logger);
+
+      await processSubmission({ db, handler, logger }, { submissionId: submission.id });
+      const run = await db.gradingRun.findFirstOrThrow({ where: { submissionId: submission.id } });
+      const parsed = parseStoredRunnerOutput(run.runnerOutput);
+      const result = await db.result.findUniqueOrThrow({ where: { runId: run.id } });
+      const retryAttempt = (result.quality as { retryAttempt?: Record<string, unknown> })
+        .retryAttempt;
+
+      expect(parsed.selectedAttempt).toBe(1);
+      expect(retryAttempt).toMatchObject({
+        flakyDetected: true,
+        changedTestIds: ['t1'],
+      });
+    });
+
+    it('detects a missing test on retry and selects the lower-scoring attempt', async () => {
+      const { submission } = await seedSubmission();
+      const { logger } = makeCapturingLogger();
+      let calls = 0;
+      const handler = makeHandlerForRunner(() => {
+        calls += 1;
+        return Promise.resolve({
+          outcome: 'completed',
+          report: makeReport({
+            tests:
+              calls === 1
+                ? [
+                    {
+                      id: 't1',
+                      requirement: 'REQ-1',
+                      level: 'required',
+                      status: 'passed',
+                      durationMs: 5,
+                    },
+                    {
+                      id: 't2',
+                      requirement: 'REQ-2',
+                      level: 'required',
+                      status: 'error',
+                      durationMs: 5,
+                      code: 'timeout',
+                    },
+                  ]
+                : [
+                    {
+                      id: 't1',
+                      requirement: 'REQ-1',
+                      level: 'required',
+                      status: 'passed',
+                      durationMs: 5,
+                    },
+                  ],
+          }),
+          findings: [],
+        });
+      }, logger);
+
+      await processSubmission({ db, handler, logger }, { submissionId: submission.id });
+      const run = await db.gradingRun.findFirstOrThrow({ where: { submissionId: submission.id } });
+      const parsed = parseStoredRunnerOutput(run.runnerOutput);
+      const result = await db.result.findUniqueOrThrow({ where: { runId: run.id } });
+      const retryAttempt = (result.quality as { retryAttempt?: Record<string, unknown> })
+        .retryAttempt;
+
+      // Attempt 1 scores 50 (1/2); attempt 2 scores 100 (1/1) because t2 vanished.
+      expect(parsed.selectedAttempt).toBe(0);
+      expect(retryAttempt).toMatchObject({
+        flakyDetected: true,
+        changedTestIds: ['t2'],
+      });
+    });
+
+    it('selects the first attempt and marks retryIncomplete when the retry is unscorable', async () => {
+      const { submission } = await seedSubmission();
+      const { logger } = makeCapturingLogger();
+      let calls = 0;
+      const handler = makeHandlerForRunner(() => {
+        calls += 1;
+        if (calls === 1) {
+          return Promise.resolve({
+            outcome: 'completed',
+            report: makeReport({
+              tests: [
+                {
+                  id: 't1',
+                  requirement: 'REQ-1',
+                  level: 'required',
+                  status: 'passed',
+                  durationMs: 5,
+                },
+                {
+                  id: 't2',
+                  requirement: 'REQ-2',
+                  level: 'required',
+                  status: 'error',
+                  durationMs: 5,
+                  code: 'timeout',
+                },
+              ],
+            }),
+            findings: [],
+          });
+        }
+        return Promise.resolve({
+          outcome: 'completed',
+          report: null,
+          findings: [{ code: 'harness_failed', level: 'error' }],
+        });
+      }, logger);
+
+      await processSubmission({ db, handler, logger }, { submissionId: submission.id });
+      const run = await db.gradingRun.findFirstOrThrow({ where: { submissionId: submission.id } });
+      const parsed = parseStoredRunnerOutput(run.runnerOutput);
+      const result = await db.result.findUniqueOrThrow({ where: { runId: run.id } });
+      const retryAttempt = (result.quality as { retryAttempt?: Record<string, unknown> })
+        .retryAttempt;
+
+      expect(parsed.selectedAttempt).toBe(0);
+      expect(retryAttempt).toMatchObject({
+        flakyDetected: false,
+        retryIncomplete: true,
+        initialPassed: 1,
+        initialTotal: 2,
+      });
+    });
   });
 });

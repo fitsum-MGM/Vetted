@@ -488,5 +488,128 @@ describe('renderFeedback', () => {
       );
       expect(result.comment).not.toContain('87.5');
     });
+
+    it('hides changed test ids in summary mode and shows only the count without leaking total score', () => {
+      const score = makeScore({ total: 12 });
+      const changedTestIds = [
+        ...Array.from({ length: 12 }, (_, i) => `test-check-${String(i + 1).padStart(2, '0')}`),
+        '@evil',
+        '<script>',
+      ];
+      const result = renderFeedback(
+        {
+          phase: 'completed',
+          score,
+          flakyRetry: {
+            flakyDetected: true,
+            initialPassed: 1,
+            initialTotal: 12,
+            retryPassed: 1,
+            retryTotal: 12,
+            changedTestIds,
+          },
+        },
+        { mode: 'summary' },
+      );
+
+      const comment = result.comment ?? '';
+      expect(comment).toContain(
+        '| Test stability: flaky test detected (initial 1 of 12, retry 1 of 12) |',
+      );
+      expect(comment).toContain('| Changed tests: 12 |');
+      expect(comment).not.toContain('test-check-');
+      expect(comment).not.toContain('@evil');
+      expect(comment).not.toContain('<script>');
+
+      // The numeric-score guard must still reject the score outside the fixed table line.
+      expect(() =>
+        assertSafeFeedbackOutputForTest(
+          {
+            status: { state: 'success', description: 'Automated review completed' },
+            comment: `${COMMENT_MARKER}\n| Changed tests: 12 |\nScore is 12`,
+          },
+          score,
+        ),
+      ).toThrow(FeedbackRenderError);
+    });
+
+    it('renders changed test ids in detailed mode capped at 10 and drops hostile ids', () => {
+      const score = makeScore({ total: 50 });
+      const changedTestIds = [
+        ...Array.from({ length: 12 }, (_, i) => `test-check-${String(i + 1).padStart(2, '0')}`),
+        '@evil',
+        '<script>',
+      ];
+      const result = renderFeedback(
+        {
+          phase: 'completed',
+          score,
+          flakyRetry: {
+            flakyDetected: true,
+            initialPassed: 1,
+            initialTotal: 12,
+            retryPassed: 1,
+            retryTotal: 12,
+            changedTestIds,
+          },
+        },
+        { mode: 'detailed' },
+      );
+
+      const comment = result.comment ?? '';
+      expect(comment).toContain('`test-check-01`');
+      expect(comment).toContain('`test-check-10`');
+      expect(comment).not.toContain('`test-check-11`');
+      expect(comment).not.toContain('@evil');
+      expect(comment).not.toContain('<script>');
+      expect(comment).toContain('and 2 more');
+      expect(comment).not.toContain('50');
+    });
+
+    it('renders retry did not complete when retryIncomplete is true and never reports stable', () => {
+      const score = makeScore();
+      const result = renderFeedback(
+        {
+          phase: 'completed',
+          score,
+          flakyRetry: {
+            flakyDetected: false,
+            initialPassed: 1,
+            initialTotal: 2,
+            retryPassed: 0,
+            retryTotal: 0,
+            retryIncomplete: true,
+          },
+        },
+        { mode: 'summary' },
+      );
+
+      const comment = result.comment ?? '';
+      expect(comment).toContain('| Test stability: retry did not complete (initial 1 of 2) |');
+      expect(comment).not.toContain('stable');
+      expect(comment).not.toContain('retried once');
+    });
+
+    it('still renders an old stored flakyRetry record without new optional fields', () => {
+      const score = makeScore();
+      const result = renderFeedback(
+        {
+          phase: 'completed',
+          score,
+          flakyRetry: {
+            flakyDetected: false,
+            initialPassed: 2,
+            initialTotal: 4,
+            retryPassed: 2,
+            retryTotal: 4,
+          },
+        },
+        { mode: 'summary' },
+      );
+
+      expect(result.comment).toContain(
+        '| Test stability: retried once (initial 2 of 4, retry 2 of 4) |',
+      );
+    });
   });
 });

@@ -700,4 +700,72 @@ describe('syncFeedback', () => {
     expect(logSurface).not.toContain('BEGIN PRIVATE KEY');
     expect(logSurface).not.toContain('ghs_');
   });
+
+  it('syncs an old stored retryAttempt record without new optional fields and a retryIncomplete record', async () => {
+    const oldSub = await seedSubmission({
+      status: 'completed',
+      repo: 'acme/old-flaky-repo',
+      scoreBreakdown: makeValidScore(87.5),
+    });
+    await db.result.updateMany({
+      where: { run: { submissionId: oldSub.submission.id } },
+      data: {
+        quality: {
+          findings: [],
+          server: null,
+          attempts: 2,
+          selectedAttempt: 0,
+          flakyDetected: false,
+          retryAttempt: {
+            flakyDetected: false,
+            initialPassed: 2,
+            initialTotal: 4,
+            retryPassed: 2,
+            retryTotal: 4,
+          },
+        },
+      },
+    });
+
+    const incSub = await seedSubmission({
+      status: 'completed',
+      repo: 'acme/incomplete-retry-repo',
+      scoreBreakdown: makeValidScore(87.5),
+    });
+    await db.result.updateMany({
+      where: { run: { submissionId: incSub.submission.id } },
+      data: {
+        quality: {
+          findings: [],
+          server: null,
+          attempts: 2,
+          selectedAttempt: 0,
+          flakyDetected: false,
+          retryAttempt: {
+            flakyDetected: false,
+            initialPassed: 1,
+            initialTotal: 2,
+            retryPassed: 0,
+            retryTotal: 0,
+            retryIncomplete: true,
+          },
+        },
+      },
+    });
+
+    const fakeOld = createFakeGithubClient();
+    const fakeInc = createFakeGithubClient();
+    const { logger } = createCapturingLogger();
+
+    await syncFeedback({ db, github: fakeOld.client, logger }, oldSub.submission.id);
+    await syncFeedback({ db, github: fakeInc.client, logger }, incSub.submission.id);
+
+    expect(fakeOld.createCommentCalls[0]?.body).toContain(
+      '| Test stability: retried once (initial 2 of 4, retry 2 of 4) |',
+    );
+    expect(fakeInc.createCommentCalls[0]?.body).toContain(
+      '| Test stability: retry did not complete (initial 1 of 2) |',
+    );
+    expect(fakeInc.createCommentCalls[0]?.body).not.toContain('retried once');
+  });
 });

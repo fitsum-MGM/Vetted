@@ -96,6 +96,8 @@ function isFinalStatusState(state: string): boolean {
   return state === 'success' || state === 'error';
 }
 
+const VALID_TEST_ID_REGEX = /^[a-z0-9-]{1,64}$/;
+
 function extractFlakyRetry(quality: unknown): FlakyRetryFeedbackInfo | undefined {
   if (typeof quality !== 'object' || quality === null || Array.isArray(quality)) {
     return undefined;
@@ -112,12 +114,28 @@ function extractFlakyRetry(quality: unknown): FlakyRetryFeedbackInfo | undefined
     typeof r.retryPassed === 'number' &&
     typeof r.retryTotal === 'number'
   ) {
+    const changedTestIds = Array.isArray(r.changedTestIds)
+      ? r.changedTestIds.filter(
+          (id): id is string => typeof id === 'string' && VALID_TEST_ID_REGEX.test(id),
+        )
+      : undefined;
+    const changedTestIdsTotal =
+      typeof r.changedTestIdsTotal === 'number' &&
+      Number.isInteger(r.changedTestIdsTotal) &&
+      r.changedTestIdsTotal >= 0
+        ? r.changedTestIdsTotal
+        : undefined;
+    const retryIncomplete = typeof r.retryIncomplete === 'boolean' ? r.retryIncomplete : undefined;
+
     return {
       flakyDetected: r.flakyDetected,
       initialPassed: r.initialPassed,
       initialTotal: r.initialTotal,
       retryPassed: r.retryPassed,
       retryTotal: r.retryTotal,
+      ...(changedTestIds !== undefined ? { changedTestIds } : {}),
+      ...(changedTestIdsTotal !== undefined ? { changedTestIdsTotal } : {}),
+      ...(retryIncomplete !== undefined ? { retryIncomplete } : {}),
     };
   }
   return undefined;
