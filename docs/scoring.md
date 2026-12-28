@@ -88,7 +88,9 @@ Unscorable runs do **not** create a `results` row, because infrastructure or har
 After the first runner attempt, the worker runs the runner **at most one more time** on the same read-only workspace if and only if:
 
 1. The first attempt is scorable with a non-null `report`, **and**
-2. At least one test with `status === 'failed'` or `status === 'error'` has a `code` in `FLAKY_CODES`: `timeout`, `connection_error`, `no_server`, or `budget_exceeded`.
+2. At least one test has a code in `FLAKY_CODES`: `timeout` or `connection_error` (with `status === 'failed'` or `'error'`), or `budget_exceeded` (with `status === 'skipped'`).
+
+Go (`go-api`) tests are not retried: the runner cannot reliably tell a temporary failure from an assertion or compile failure.
 
 Both attempts are stored in `grading_runs.runner_output` (schema V2). The worker selects the attempt with the higher `functional` score (ties keep the first attempt). Deterministic failures such as `status_mismatch` or fully passing runs are never re-run, and the runner is never called more than twice per job.
 

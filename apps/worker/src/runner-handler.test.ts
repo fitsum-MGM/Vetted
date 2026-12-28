@@ -672,4 +672,107 @@ describe('createRunnerHandler', () => {
       true,
     );
   });
+
+  describe('flaky retry code policy', () => {
+    it.each<[string, 'error' | 'failed' | 'skipped', string]>([
+      ['timeout with status error', 'error', 'timeout'],
+      ['timeout with status failed', 'failed', 'timeout'],
+      ['connection_error with status error', 'error', 'connection_error'],
+      ['budget_exceeded with status skipped', 'skipped', 'budget_exceeded'],
+    ])('retries once (at most 2 attempts) for %s', async (_label, status, code) => {
+      const sub = await seedSubmission();
+      const { logger } = makeCapturingLogger();
+      let calls = 0;
+
+      const registry = createRunnerRegistry();
+      registry.register({
+        id: 'node-crud',
+        run: () => {
+          calls += 1;
+          return Promise.resolve({
+            outcome: 'completed',
+            report: makeReport({
+              tests: [
+                {
+                  id: 't1',
+                  requirement: 'README-2',
+                  level: 'required',
+                  status,
+                  durationMs: status === 'skipped' ? 0 : 10,
+                  code,
+                },
+              ],
+            }),
+            findings: [],
+          });
+        },
+      });
+
+      const handler = createRunnerHandler({
+        db,
+        registry,
+        github: makeFakeGithub(),
+        sandboxRoot,
+        logger,
+        fetchAndExtractSubmission: makeOkFetcher(),
+      });
+
+      await processSubmission({ db, handler, logger }, { submissionId: sub.id });
+      expect(calls).toBe(2);
+    });
+
+    it.each<[string, 'passed' | 'failed' | 'error' | 'skipped', string | undefined]>([
+      ['no_server (unemitted code)', 'error', 'no_server'],
+      ['status_mismatch', 'failed', 'status_mismatch'],
+      ['invalid_json', 'failed', 'invalid_json'],
+      ['shape_mismatch', 'failed', 'shape_mismatch'],
+      ['header_missing', 'failed', 'header_missing'],
+      ['body_too_large', 'failed', 'body_too_large'],
+      ['test_failed', 'failed', 'test_failed'],
+      ['compile_error', 'error', 'compile_error'],
+      ['skipped without code', 'skipped', undefined],
+      ['passed with timeout code', 'passed', 'timeout'],
+      ['passed with budget_exceeded code', 'passed', 'budget_exceeded'],
+    ])('does not retry for %s', async (_label, status, code) => {
+      const sub = await seedSubmission();
+      const { logger } = makeCapturingLogger();
+      let calls = 0;
+
+      const registry = createRunnerRegistry();
+      registry.register({
+        id: 'node-crud',
+        run: () => {
+          calls += 1;
+          return Promise.resolve({
+            outcome: 'completed',
+            report: makeReport({
+              tests: [
+                {
+                  id: 't1',
+                  requirement: 'README-2',
+                  level: 'required',
+                  status,
+                  durationMs: 10,
+                  ...(code !== undefined ? { code } : {}),
+                },
+              ],
+            }),
+            findings: [],
+          });
+        },
+      });
+
+      const handler = createRunnerHandler({
+        db,
+        registry,
+        github: makeFakeGithub(),
+        sandboxRoot,
+        logger,
+        fetchAndExtractSubmission: makeOkFetcher(),
+      });
+
+      await processSubmission({ db, handler, logger }, { submissionId: sub.id });
+      expect(calls).toBe(1);
+    });
+  });
 });
