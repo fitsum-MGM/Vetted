@@ -17,7 +17,6 @@ import {
   type FeedbackQueue,
   type FeedbackWorker,
 } from '@grader/queue';
-import { createGoApiRunner, createNodeCrudRunner, createRunnerRegistry } from '@grader/runners';
 import { buildDockerEnv, createSandboxRunner } from '@grader/sandbox';
 import { ConfigError, createLogger, loadWorkerConfig } from '@grader/shared';
 import { createDemoHandler } from './demo-handler.js';
@@ -27,6 +26,7 @@ import { stageHarnessDir } from './harness-staging.js';
 import { processSubmission } from './process-submission.js';
 import { startReconcilerLoop } from './reconciler.js';
 import { createRunnerHandler } from './runner-handler.js';
+import { createWorkerRunnerRegistry } from './runner-registry.js';
 import { startRetentionSweepLoop } from './retention-scheduler.js';
 import { startStaleRunDetector } from './stale-run-detector.js';
 
@@ -92,22 +92,12 @@ async function buildHandler(): Promise<SubmissionHandler> {
   }
   const harnessDir = stageHarnessDir(harnessSourceDir, config.SANDBOX_ROOT!, 'node-crud');
 
-  const registry = createRunnerRegistry();
-  registry.register(
-    createNodeCrudRunner({
-      sandbox,
-      harnessDir,
-      depsImage: config.NODE_CRUD_DEPS_IMAGE,
-      harnessImage: config.NODE_CRUD_HARNESS_IMAGE,
-      expectedPort: 3000,
-      templateDependencies: ['express'],
-    }),
-  );
-  registry.register(
-    createGoApiRunner({
-      sandbox,
-    }),
-  );
+  const registry = createWorkerRunnerRegistry({
+    sandbox,
+    harnessDir,
+    nodeCrudDepsImage: config.NODE_CRUD_DEPS_IMAGE,
+    nodeCrudHarnessImage: config.NODE_CRUD_HARNESS_IMAGE,
+  });
 
   return createRunnerHandler({
     db,
