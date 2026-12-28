@@ -13,6 +13,7 @@ export {
   type ScoringWeights,
 } from './config.js';
 export {
+  UNSCORABLE_REASONS,
   classifyRunnerResult,
   type RunnerClassification,
   type UnscorableReason,

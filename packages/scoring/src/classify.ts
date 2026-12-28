@@ -1,14 +1,17 @@
 import type { Finding, FindingCode, RunnerResult } from '@grader/runners';
 
-export type UnscorableReason =
-  | 'runner_error'
-  | 'runner_timeout'
-  | 'harness_failed'
-  | 'harness_timeout'
-  | 'output_truncated'
-  | 'too_many_tests'
-  | 'out_of_memory'
-  | 'no_report';
+export const UNSCORABLE_REASONS = [
+  'runner_error',
+  'runner_timeout',
+  'harness_failed',
+  'harness_timeout',
+  'output_truncated',
+  'too_many_tests',
+  'out_of_memory',
+  'no_report',
+] as const;
+
+export type UnscorableReason = (typeof UNSCORABLE_REASONS)[number];
 
 export type RunnerClassification =
   { scorable: true } | { scorable: false; reason: UnscorableReason };
