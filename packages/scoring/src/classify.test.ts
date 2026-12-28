@@ -142,4 +142,22 @@ describe('classifyRunnerResult', () => {
       ),
     ).toEqual({ scorable: false, reason: 'harness_failed' });
   });
+
+  it('treats output_truncated and too_many_tests as unscorable even with a non-null report', () => {
+    expect(
+      classifyRunnerResult(
+        makeRunnerResult({
+          findings: [{ code: 'output_truncated', level: 'error' }],
+        }),
+      ),
+    ).toEqual({ scorable: false, reason: 'output_truncated' });
+
+    expect(
+      classifyRunnerResult(
+        makeRunnerResult({
+          findings: [{ code: 'too_many_tests', level: 'error' }],
+        }),
+      ),
+    ).toEqual({ scorable: false, reason: 'too_many_tests' });
+  });
 });

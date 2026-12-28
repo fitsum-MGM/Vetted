@@ -5,7 +5,12 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { createSandboxRunner } from '@grader/sandbox';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { GO_API_DEFAULT_IMAGE, createGoApiRunner, type GoApiRunner } from '../index.js';
+import {
+  GO_API_DEFAULT_IMAGE,
+  buildGoTestId,
+  createGoApiRunner,
+  type GoApiRunner,
+} from '../index.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -72,6 +77,9 @@ describe.runIf(process.env.SANDBOX_TESTS === '1')('go-api Docker integration tes
     expect(res.report).not.toBeNull();
     expect(res.report?.serverReady).toBe(true);
     expect(res.report?.tests).toHaveLength(1);
-    expect(res.report?.tests[0]).toMatchObject({ id: 'testadd', status: 'passed' });
+    expect(res.report?.tests[0]).toMatchObject({
+      id: buildGoTestId('example.com/hello', 'TestAdd'),
+      status: 'passed',
+    });
   }, 60_000);
 });

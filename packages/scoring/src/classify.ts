@@ -1,7 +1,13 @@
 import type { Finding, FindingCode, RunnerResult } from '@grader/runners';
 
 export type UnscorableReason =
-  'runner_error' | 'runner_timeout' | 'harness_failed' | 'harness_timeout' | 'no_report';
+  | 'runner_error'
+  | 'runner_timeout'
+  | 'harness_failed'
+  | 'harness_timeout'
+  | 'output_truncated'
+  | 'too_many_tests'
+  | 'no_report';
 
 export type RunnerClassification =
   { scorable: true } | { scorable: false; reason: UnscorableReason };
@@ -29,6 +35,14 @@ export function classifyRunnerResult(result: RunnerResult): RunnerClassification
 
   if (hasFindingCode(result.findings, 'harness_failed')) {
     return { scorable: false, reason: 'harness_failed' };
+  }
+
+  if (hasFindingCode(result.findings, 'output_truncated')) {
+    return { scorable: false, reason: 'output_truncated' };
+  }
+
+  if (hasFindingCode(result.findings, 'too_many_tests')) {
+    return { scorable: false, reason: 'too_many_tests' };
   }
 
   if (result.report !== null || hasFindingCode(result.findings, 'missing_entry')) {
