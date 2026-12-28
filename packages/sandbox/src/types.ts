@@ -43,6 +43,8 @@ export interface SandboxRunInput {
   env?: Record<string, string>;
   limits?: SandboxLimits;
   networkMode?: SandboxNetworkMode;
+  /** Allow executing files from the size-limited /tmp tmpfs. Defaults to false (noexec). */
+  allowExecTmp?: boolean;
   signal?: AbortSignal;
 }
 

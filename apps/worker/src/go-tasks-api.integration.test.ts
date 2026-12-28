@@ -351,6 +351,6 @@ describe.runIf(process.env.RUN_DOCKER_TESTS === '1')(
       expect(res.outcome).toBe('completed');
       expect(res.report?.tests).toHaveLength(4);
       expect(res.report?.tests.every((t) => t.status === 'passed')).toBe(true);
-    });
+    }, 120_000);
   },
 );
