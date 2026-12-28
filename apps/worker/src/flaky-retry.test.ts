@@ -1,6 +1,6 @@
 import type { RunnerResult } from '@grader/runners';
-import { describe, expect, it, vi } from 'vitest';
-import { executeWithFlakyRetry, summarizeFlakyAttempts } from './flaky-retry.js';
+import { describe, expect, it } from 'vitest';
+import { summarizeFlakyAttempts } from './flaky-retry.js';
 
 function makeRunnerResult(passedCount: number, totalCount: number): RunnerResult {
   const tests = Array.from({ length: totalCount }, (_, i) => ({
@@ -25,64 +25,29 @@ function makeRunnerResult(passedCount: number, totalCount: number): RunnerResult
   };
 }
 
-describe('executeWithFlakyRetry & summarizeFlakyAttempts', () => {
-  it('does not retry when all tests pass on the first run', async () => {
-    const runOnce = vi.fn(() => Promise.resolve({ testsPassed: 4, testsTotal: 4 }));
-    const outcome = await executeWithFlakyRetry(runOnce);
-
-    expect(runOnce).toHaveBeenCalledTimes(1);
-    expect(outcome.flakyDetected).toBe(false);
-    expect(outcome.retry).toBeUndefined();
-    expect(outcome.selected).toEqual({ testsPassed: 4, testsTotal: 4 });
-  });
-
-  it('does not retry when the initial run timed out', async () => {
-    const runOnce = vi.fn(() => Promise.resolve({ testsPassed: 0, testsTotal: 4, timedOut: true }));
-    const outcome = await executeWithFlakyRetry(runOnce);
-
-    expect(runOnce).toHaveBeenCalledTimes(1);
-    expect(outcome.flakyDetected).toBe(false);
-    expect(outcome.retry).toBeUndefined();
-  });
-
-  it('retries once on failure and flags flakyDetected when the second run passes more tests', async () => {
-    let call = 0;
-    const runOnce = vi.fn(() => {
-      call += 1;
-      if (call === 1) {
-        return Promise.resolve({ testsPassed: 2, testsTotal: 4 });
-      }
-      return Promise.resolve({ testsPassed: 4, testsTotal: 4 });
-    });
-
-    const outcome = await executeWithFlakyRetry(runOnce);
-
-    expect(runOnce).toHaveBeenCalledTimes(2);
-    expect(outcome.flakyDetected).toBe(true);
-    expect(outcome.initial).toEqual({ testsPassed: 2, testsTotal: 4 });
-    expect(outcome.retry).toEqual({ testsPassed: 4, testsTotal: 4 });
-    expect(outcome.selected).toEqual({ testsPassed: 4, testsTotal: 4 });
-  });
-
-  it('retries once when tests fail deterministically and keeps flakyDetected false', async () => {
-    const runOnce = vi.fn(() => Promise.resolve({ testsPassed: 2, testsTotal: 4 }));
-
-    const outcome = await executeWithFlakyRetry(runOnce);
-
-    expect(runOnce).toHaveBeenCalledTimes(2);
-    expect(outcome.flakyDetected).toBe(false);
-    expect(outcome.selected).toEqual({ testsPassed: 2, testsTotal: 4 });
+describe('summarizeFlakyAttempts', () => {
+  it('returns undefined when there is only one attempt', () => {
+    expect(summarizeFlakyAttempts([makeRunnerResult(4, 4)])).toBeUndefined();
   });
 
   it('summarizes 2-attempt RunnerResults for persistence and PR feedback', () => {
-    expect(summarizeFlakyAttempts([makeRunnerResult(4, 4)])).toBeUndefined();
-
     const summary = summarizeFlakyAttempts([makeRunnerResult(1, 4), makeRunnerResult(4, 4)]);
     expect(summary).toEqual({
       flakyDetected: true,
       initialPassed: 1,
       initialTotal: 4,
       retryPassed: 4,
+      retryTotal: 4,
+    });
+  });
+
+  it('sets flakyDetected false when the retry does not pass more tests', () => {
+    const summary = summarizeFlakyAttempts([makeRunnerResult(2, 4), makeRunnerResult(2, 4)]);
+    expect(summary).toEqual({
+      flakyDetected: false,
+      initialPassed: 2,
+      initialTotal: 4,
+      retryPassed: 2,
       retryTotal: 4,
     });
   });

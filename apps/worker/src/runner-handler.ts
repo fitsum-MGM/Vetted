@@ -42,7 +42,7 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 const COMMIT_SHA_REGEX = /^[0-9a-f]{40}$/;
 const REPO_FULL_NAME_REGEX = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 const ERROR_CODE_REGEX = /^[a-z0-9_]{1,40}$/;
-const FLAKY_CODES = new Set(['timeout', 'connection_error', 'no_server', 'budget_exceeded']);
+const FLAKY_CODES = new Set(['timeout', 'connection_error', 'budget_exceeded']);
 const MAX_SIMILARITY_FILES = 500;
 const MAX_SIMILARITY_FILE_BYTES = 512 * 1024;
 const SKIPPED_WORKSPACE_DIRS = new Set([
@@ -219,16 +219,22 @@ function extractRawScoringConfig(challengeConfig: unknown): unknown {
   return (challengeConfig as Record<string, unknown>).scoring;
 }
 
+function isRetryableFlakyTest(test: { status: string; code?: string }): boolean {
+  if (test.code === undefined || !FLAKY_CODES.has(test.code)) {
+    return false;
+  }
+  // node-crud emits budget_exceeded on skipped tests when the harness total budget runs out.
+  if (test.code === 'budget_exceeded') {
+    return test.status === 'skipped';
+  }
+  return test.status === 'failed' || test.status === 'error';
+}
+
 function shouldRetryFlaky(result: RunnerResult): boolean {
   if (result.report === null || !classifyRunnerResult(result).scorable) {
     return false;
   }
-  return result.report.tests.some(
-    (test) =>
-      (test.status === 'failed' || test.status === 'error') &&
-      test.code !== undefined &&
-      FLAKY_CODES.has(test.code),
-  );
+  return result.report.tests.some(isRetryableFlakyTest);
 }
 
 function selectAttemptIndex(attempts: readonly RunnerResult[], config: ScoringConfig): number {
