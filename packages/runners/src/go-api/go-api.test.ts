@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { SandboxResult, SandboxRunInput, SandboxRunner } from '@grader/sandbox';
@@ -215,8 +216,8 @@ describe('GoApiRunner', () => {
     expect(result.testsPassed).toBe(1);
     expect(result.testsTotal).toBe(1);
 
-    const injected = await readFile(join(dir, 'official_api_test.go'), 'utf8');
-    expect(injected).toContain('func TestOfficial');
+    // Official test files are staged into a temporary copy, never written to the original workspace.
+    expect(existsSync(join(dir, 'official_api_test.go'))).toBe(false);
 
     expect(calls).toHaveLength(1);
     expect(calls[0].networkMode).toEqual({ kind: 'none' });
@@ -225,6 +226,7 @@ describe('GoApiRunner', () => {
     expect(calls[0].env).toMatchObject({
       CGO_ENABLED: '0',
       GOPROXY: 'off',
+      GOWORK: 'off',
       GOMAXPROCS: '1',
     });
   });
@@ -667,5 +669,141 @@ describe('Go report completeness and stable package-aware test ids', () => {
       warningCount: 0,
       findings: ['go vet exceeded memory limit'],
     });
+  });
+});
+
+describe('Go official test isolation and staging cleanup', () => {
+  it('excludes candidate _test.go files (root, subpackage, symlink) and go.work, leaves original workspace untouched, and deletes staging copy', async () => {
+    const sandboxRoot = await makeTempWorkspace();
+    const dir = join(sandboxRoot, 'submission');
+    await mkdir(join(dir, 'subpkg'), { recursive: true });
+    await writeFile(join(dir, 'go.mod'), 'module example.com/api\n\ngo 1.23\n');
+    await writeFile(
+      join(dir, 'main.go'),
+      'package main\nfunc Add(a, b int) int { return a + b }\n',
+    );
+    await writeFile(
+      join(dir, 'extra_root_test.go'),
+      'package main\nimport "testing"\nfunc TestFakeRoot(t *testing.T) {}\n',
+    );
+    await writeFile(
+      join(dir, 'subpkg', 'extra_sub_test.go'),
+      'package subpkg\nimport "testing"\nfunc TestFakeSub(t *testing.T) {}\n',
+    );
+    await writeFile(join(dir, 'go.work'), 'go 1.23\nuse .\n');
+
+    const externalTarget = join(await makeTempWorkspace(), 'target_test.go');
+    await writeFile(externalTarget, 'package main\n// must never be deleted or modified\n');
+    await symlink(externalTarget, join(dir, 'linked_test.go'));
+
+    let stagedDirSeen = '';
+    let stagedFilesSeen: string[] = [];
+    let stagedEnvSeen: Record<string, string> | undefined;
+
+    const { sandbox } = makeMockSandbox(async (input) => {
+      stagedDirSeen = input.workspaceDir;
+      stagedEnvSeen = input.env;
+      const found: string[] = [];
+      async function walk(current: string, prefix: string): Promise<void> {
+        for (const entry of await readdir(current, { withFileTypes: true })) {
+          const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+          if (entry.isDirectory()) {
+            await walk(join(current, entry.name), rel);
+          } else {
+            found.push(rel);
+          }
+        }
+      }
+      await walk(input.workspaceDir, '');
+      stagedFilesSeen = found.sort();
+
+      return makeSandboxResult({
+        exitCode: 0,
+        stdout: [
+          '{"Action":"run","Package":"example.com/api","Test":"TestOfficial"}',
+          '{"Action":"pass","Package":"example.com/api","Test":"TestOfficial","Elapsed":0.01}',
+        ].join('\n'),
+      });
+    });
+
+    const runner = createGoApiRunner({
+      sandbox,
+      imageExists: () => Promise.resolve(true),
+      testFiles: [
+        {
+          relativePath: 'official_api_test.go',
+          content: 'package main\nimport "testing"\nfunc TestOfficial(t *testing.T) {}\n',
+        },
+      ],
+    });
+
+    const res = await runner.runTests({ workspaceDir: dir });
+    expect(res.ok).toBe(true);
+
+    // Must run on a separate staging copy inside sandboxRoot, never the original workspace.
+    expect(stagedDirSeen).not.toBe(dir);
+    expect(stagedDirSeen.startsWith(`${sandboxRoot}/`)).toBe(true);
+    expect(stagedEnvSeen?.GOWORK).toBe('off');
+
+    // Only official test file and candidate non-test files may be present in the staged copy.
+    expect(stagedFilesSeen).toEqual(['go.mod', 'main.go', 'official_api_test.go']);
+
+    // Staging copy must be deleted afterward.
+    expect(existsSync(stagedDirSeen)).toBe(false);
+
+    // Original workspace and symlink target must remain untouched.
+    expect(existsSync(join(dir, 'extra_root_test.go'))).toBe(true);
+    expect(existsSync(join(dir, 'subpkg', 'extra_sub_test.go'))).toBe(true);
+    expect(existsSync(join(dir, 'linked_test.go'))).toBe(true);
+    expect(existsSync(join(dir, 'go.work'))).toBe(true);
+    expect(existsSync(join(dir, 'official_api_test.go'))).toBe(false);
+    expect(await readFile(externalTarget, 'utf8')).toBe(
+      'package main\n// must never be deleted or modified\n',
+    );
+  });
+
+  it('deletes the staging copy when sandbox.run throws, times out, or is aborted', async () => {
+    for (const mode of ['throw', 'timeout', 'abort'] as const) {
+      const sandboxRoot = await makeTempWorkspace();
+      const dir = join(sandboxRoot, 'submission');
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, 'go.mod'), 'module example.com/api\n\ngo 1.23\n');
+      await writeFile(join(dir, 'main.go'), 'package main\nfunc main() {}\n');
+
+      let stagedDirSeen = '';
+      const controller = new AbortController();
+      if (mode === 'abort') {
+        controller.abort();
+      }
+
+      const { sandbox } = makeMockSandbox((input) => {
+        stagedDirSeen = input.workspaceDir;
+        if (mode === 'throw') {
+          return Promise.reject(new Error('sandbox boom'));
+        }
+        return makeSandboxResult({ exitCode: null, timedOut: true });
+      });
+
+      const runner = createGoApiRunner({
+        sandbox,
+        imageExists: () => Promise.resolve(true),
+        testFiles: [
+          {
+            relativePath: 'official_api_test.go',
+            content: 'package main\nimport "testing"\nfunc TestOfficial(t *testing.T) {}\n',
+          },
+        ],
+      });
+
+      if (mode === 'throw') {
+        await expect(runner.runTests({ workspaceDir: dir })).rejects.toThrow('sandbox boom');
+      } else {
+        const res = await runner.runTests({ workspaceDir: dir, signal: controller.signal });
+        expect(res.timedOut).toBe(true);
+      }
+
+      expect(stagedDirSeen).not.toBe(dir);
+      expect(existsSync(stagedDirSeen)).toBe(false);
+    }
   });
 });

@@ -108,7 +108,7 @@ docker image ls node:26-slim
 docker image ls golang:1.23-alpine
 ```
 
-> **Note (`go-api` external modules):** External Go modules are not supported yet because the sandbox keeps `--network none` during `install()` (`go mod download`). Only stdlib-only Go submissions run end-to-end today. See [ADR-014](adr/014-go-test-exec-tmpfs.md).
+> **Note (`go-api` runner):** External Go modules are not supported yet because the sandbox keeps `--network none` during `install()` (`go mod download`). Only stdlib-only Go submissions run end-to-end today. See [ADR-014](adr/014-go-test-exec-tmpfs.md) and [docs/runners/go-api.md](runners/go-api.md) for staging isolation and remaining same-process risks.
 
 ## Running the Test Suites
 

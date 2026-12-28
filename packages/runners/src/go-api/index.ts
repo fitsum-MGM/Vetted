@@ -1,10 +1,14 @@
 import { execFile } from 'node:child_process';
 import {
+  chmodSync,
+  copyFileSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
@@ -101,6 +105,57 @@ function hasGoMod(workspaceDir: string): boolean {
     return lstatSync(join(workspaceDir, 'go.mod')).isFile();
   } catch {
     return false;
+  }
+}
+
+const IGNORED_STAGED_FILES = new Set(['go.work', 'go.work.sum']);
+
+/**
+ * Copy the submission workspace into a fresh sibling directory inside the sandbox root,
+ * omitting all symlinks (never touching targets), all `*_test.go` entries, and `go.work*` files.
+ */
+function stageCleanWorkspaceForTests(sourceWorkspaceDir: string): string {
+  const realSource = realpathSync(sourceWorkspaceDir);
+  const stagingDir = mkdtempSync(join(dirname(realSource), '.go-test-stage-'));
+  chmodSync(stagingDir, 0o755);
+
+  function copyCleanTree(srcDir: string, dstDir: string): void {
+    const entries = readdirSync(srcDir, { withFileTypes: true });
+    for (const entry of entries) {
+      // Never follow or copy symlinks: covers symlinked *_test.go files and prevents
+      // symlinked subpackage dirs from escaping stagingDir when official tests are injected.
+      if (entry.isSymbolicLink()) {
+        continue;
+      }
+      if (entry.name.endsWith('_test.go')) {
+        continue;
+      }
+      if (IGNORED_STAGED_FILES.has(entry.name)) {
+        continue;
+      }
+
+      const srcPath = join(srcDir, entry.name);
+      const dstPath = join(dstDir, entry.name);
+
+      if (entry.isDirectory()) {
+        mkdirSync(dstPath, { mode: 0o755 });
+        copyCleanTree(srcPath, dstPath);
+        continue;
+      }
+
+      if (entry.isFile()) {
+        copyFileSync(srcPath, dstPath);
+        chmodSync(dstPath, 0o644);
+      }
+    }
+  }
+
+  try {
+    copyCleanTree(realSource, stagingDir);
+    return stagingDir;
+  } catch (err: unknown) {
+    rmSync(stagingDir, { recursive: true, force: true });
+    throw err;
   }
 }
 
@@ -258,52 +313,59 @@ export function createGoApiRunner(options: CreateGoApiRunnerOptions): GoApiRunne
     if (options.testFiles) {
       filesToInject.push(...options.testFiles);
     }
-    injectOfficialTestFiles(ctx.workspaceDir, filesToInject);
 
-    const result = await options.sandbox.run({
-      image: baseImage,
-      // Limit parallel package compilation and GOMAXPROCS to match the 1-CPU / 512m sandbox.
-      command: ['go', 'test', '-p=1', '-v', '-json', '-count=1', './...'],
-      workspaceDir: ctx.workspaceDir,
-      networkMode: { kind: 'none' },
-      // `go test` compiles and executes *.test binaries under /tmp, so only this phase opts into exec tmpfs.
-      allowExecTmp: true,
-      env: {
-        CGO_ENABLED: '0',
-        GOPROXY: 'off',
-        GOMAXPROCS: '1',
-        GOMODCACHE: '/tmp/gomodcache',
-        GOCACHE: '/tmp/gocache',
-        HOME: '/tmp',
-      },
-      limits: testLimits,
-      signal: ctx.signal,
-    });
+    const stagingDir = stageCleanWorkspaceForTests(ctx.workspaceDir);
+    try {
+      injectOfficialTestFiles(stagingDir, filesToInject);
 
-    const parsed = parseGoTestJson(result.stdout, result.stderr, result.exitCode);
-    const ok =
-      !result.timedOut &&
-      !result.oomKilled &&
-      !result.outputTruncated &&
-      parsed.tests.length <= MAX_REPORT_TESTS &&
-      !parsed.compileFailed &&
-      result.exitCode === 0 &&
-      parsed.testsFailed === 0;
+      const result = await options.sandbox.run({
+        image: baseImage,
+        // Limit parallel package compilation and GOMAXPROCS to match the 1-CPU / 512m sandbox.
+        command: ['go', 'test', '-p=1', '-v', '-json', '-count=1', './...'],
+        workspaceDir: stagingDir,
+        networkMode: { kind: 'none' },
+        // `go test` compiles and executes *.test binaries under /tmp, so only this phase opts into exec tmpfs.
+        allowExecTmp: true,
+        env: {
+          CGO_ENABLED: '0',
+          GOPROXY: 'off',
+          GOWORK: 'off',
+          GOMAXPROCS: '1',
+          GOMODCACHE: '/tmp/gomodcache',
+          GOCACHE: '/tmp/gocache',
+          HOME: '/tmp',
+        },
+        limits: testLimits,
+        signal: ctx.signal,
+      });
 
-    return {
-      ok,
-      compileFailed: parsed.compileFailed,
-      timedOut: result.timedOut,
-      oomKilled: result.oomKilled,
-      outputTruncated: result.outputTruncated,
-      testsPassed: parsed.testsPassed,
-      testsTotal: parsed.testsTotal,
-      testsFailed: parsed.testsFailed,
-      testsSkipped: parsed.testsSkipped,
-      failingTests: parsed.failingTests,
-      rawLogs: parsed.rawLogs,
-      tests: parsed.tests,
-    };
+      const parsed = parseGoTestJson(result.stdout, result.stderr, result.exitCode);
+      const ok =
+        !result.timedOut &&
+        !result.oomKilled &&
+        !result.outputTruncated &&
+        parsed.tests.length <= MAX_REPORT_TESTS &&
+        !parsed.compileFailed &&
+        result.exitCode === 0 &&
+        parsed.testsFailed === 0;
+
+      return {
+        ok,
+        compileFailed: parsed.compileFailed,
+        timedOut: result.timedOut,
+        oomKilled: result.oomKilled,
+        outputTruncated: result.outputTruncated,
+        testsPassed: parsed.testsPassed,
+        testsTotal: parsed.testsTotal,
+        testsFailed: parsed.testsFailed,
+        testsSkipped: parsed.testsSkipped,
+        failingTests: parsed.failingTests,
+        rawLogs: parsed.rawLogs,
+        tests: parsed.tests,
+      };
+    } finally {
+      rmSync(stagingDir, { recursive: true, force: true });
+    }
   }
 
   async function analyze(ctx: RunContext): Promise<QualityResult> {

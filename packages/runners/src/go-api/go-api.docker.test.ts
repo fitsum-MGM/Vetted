@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -81,5 +81,49 @@ describe.runIf(process.env.SANDBOX_TESTS === '1')('go-api Docker integration tes
       id: buildGoTestId('example.com/hello', 'TestAdd'),
       status: 'passed',
     });
+  }, 60_000);
+
+  it('ignores extra passing _test.go files submitted in root and subpackage in real Docker', async () => {
+    const ws = mkdtempSync(join(rootDir, 'sub-extra-'));
+    chmodSync(ws, 0o755);
+    mkdirSync(join(ws, 'subpkg'), { recursive: true });
+    chmodSync(join(ws, 'subpkg'), 0o755);
+    writeFileSync(join(ws, 'go.mod'), 'module example.com/hello\n\ngo 1.23\n');
+    writeFileSync(
+      join(ws, 'main.go'),
+      ['package main', '', 'func Add(a, b int) int {', '\treturn a + b', '}', ''].join('\n'),
+    );
+    writeFileSync(
+      join(ws, 'extra_root_test.go'),
+      ['package main', '', 'import "testing"', '', 'func TestExtraRoot(t *testing.T) {}', ''].join(
+        '\n',
+      ),
+    );
+    writeFileSync(
+      join(ws, 'subpkg', 'extra_sub_test.go'),
+      ['package subpkg', '', 'import "testing"', '', 'func TestExtraSub(t *testing.T) {}', ''].join(
+        '\n',
+      ),
+    );
+    chmodSync(join(ws, 'go.mod'), 0o644);
+    chmodSync(join(ws, 'main.go'), 0o644);
+    chmodSync(join(ws, 'extra_root_test.go'), 0o644);
+    chmodSync(join(ws, 'subpkg', 'extra_sub_test.go'), 0o644);
+
+    const res = await runner.run({ workspaceDir: ws });
+
+    expect(res.outcome).toBe('completed');
+    expect(res.findings).toEqual([]);
+    expect(res.report).not.toBeNull();
+    expect(res.report?.tests).toHaveLength(1);
+    expect(res.report?.tests[0]).toMatchObject({
+      id: buildGoTestId('example.com/hello', 'TestAdd'),
+      status: 'passed',
+    });
+
+    // Original workspace must remain unchanged.
+    expect(existsSync(join(ws, 'extra_root_test.go'))).toBe(true);
+    expect(existsSync(join(ws, 'subpkg', 'extra_sub_test.go'))).toBe(true);
+    expect(existsSync(join(ws, 'official_add_test.go'))).toBe(false);
   }, 60_000);
 });
