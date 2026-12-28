@@ -270,16 +270,49 @@ describe.runIf(process.env.SANDBOX_TESTS === '1')(
     it('reports server oomKilled true and still returns harness result when server exceeds memoryMb 128', async () => {
       await runner.verifySupport();
 
+      // Trigger OOM only after the harness connects so the server cannot die before
+      // runWithServer's initialState check or still be running when the harness exits.
       const serverScript = `
-        setTimeout(() => {
+        const http = require('node:http');
+        http.createServer((_req, _res) => {
           const chunks = [];
           while (true) {
             chunks.push(Buffer.alloc(16 * 1024 * 1024, 1));
           }
-        }, 150);
+        }).listen(3000, '127.0.0.1');
       `;
       const harnessScript = `
-        setTimeout(() => { console.log('HARNESS_SURVIVED'); }, 1200);
+        const http = require('node:http');
+        let finished = false;
+        function finish() {
+          if (finished) return;
+          finished = true;
+          // Give Docker a moment after the socket closes to record State.OOMKilled.
+          setTimeout(() => {
+            console.log('HARNESS_SURVIVED');
+            process.exit(0);
+          }, 250);
+        }
+        function trigger(attempt) {
+          const req = http.get('http://127.0.0.1:3000/oom', (res) => {
+            res.on('error', finish);
+            res.on('end', finish);
+            res.on('close', finish);
+            res.resume();
+          });
+          req.on('error', (err) => {
+            if (err && err.code === 'ECONNREFUSED') {
+              if (attempt < 40) {
+                setTimeout(() => trigger(attempt + 1), 50);
+              } else {
+                process.exit(1);
+              }
+              return;
+            }
+            finish();
+          });
+        }
+        trigger(0);
       `;
 
       const res = await runner.runWithServer({
@@ -293,6 +326,7 @@ describe.runIf(process.env.SANDBOX_TESTS === '1')(
           image: IMAGE,
           command: ['node', '-e', harnessScript],
           workspaceDir,
+          limits: { timeoutMs: 10_000 },
         },
       });
 
