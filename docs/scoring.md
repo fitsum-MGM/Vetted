@@ -92,7 +92,18 @@ After the first runner attempt, the worker runs the runner **at most one more ti
 
 Go (`go-api`) tests are not retried: the runner cannot reliably tell a temporary failure from an assertion or compile failure.
 
-Both attempts are stored in `grading_runs.runner_output` (schema V2). The worker selects the attempt with the higher `functional` score (ties keep the first attempt). Deterministic failures such as `status_mismatch` or fully passing runs are never re-run, and the runner is never called more than twice per job.
+Both attempts are stored in `grading_runs.runner_output` (schema V2). The runner is never called more than twice per job.
+
+Attempts are compared test by test, keyed by test `id`:
+
+- `flakyDetected` is `true` if any test's status differs between the two attempts or if a test appears in only one attempt.
+- Changed test IDs are stored in optional `result.quality.retryAttempt.changedTestIds` (capped at `50`, with optional `changedTestIdsTotal` when truncated). Per [ADR-013](adr/013-pr-feedback.md), PR comments in default `summary` mode show only the count (`| Changed tests: N |`) with no test IDs; `detailed` mode shows up to `10` validated IDs (with `, and M more` when truncated).
+- **Attempt selection:**
+  - If the retry attempt is unscorable (or has no report), keep attempt 1 (`selectedAttempt: 0`) and set optional `retryIncomplete: true`. The PR comment reports that the retry did not complete rather than treating the run as stable.
+  - If any test went from `passed` to not `passed`, or disappeared on retry, select the lower-scoring attempt (keeping attempt 1 on a tie) so a regression or missing test is never hidden.
+  - Otherwise, select the retry (`selectedAttempt: 1`) only if at least one test improved to `passed` **and** every improved test had a temporary failure in attempt 1 (using the same `isRetryableFlakyTest` predicate as `FLAKY_CODES`).
+  - Otherwise, keep attempt 1 (`selectedAttempt: 0`).
+- All new `retryAttempt` fields (`changedTestIds`, `changedTestIdsTotal`, `retryIncomplete`) are optional so previously stored records continue to load and render unchanged. Deterministic failures such as `status_mismatch` or fully passing runs are never re-run.
 
 ## Challenge Configuration Overrides
 

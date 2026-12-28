@@ -27,7 +27,11 @@ import {
 } from '@grader/scoring';
 import type { SubmissionFingerprintProfile } from '@grader/shared';
 import { generateFingerprints, isSupportedSourcePath, type SourceFile } from '@grader/similarity';
-import { summarizeFlakyAttempts } from './flaky-retry.js';
+import {
+  isRetryableFlakyTest,
+  selectFlakyAttemptIndex,
+  summarizeFlakyAttempts,
+} from './flaky-retry.js';
 import { withGitHubRetry } from './github-retry.js';
 import { TransientHandlerError, type HandlerResult, type SubmissionHandler } from './handler.js';
 import {
@@ -42,7 +46,6 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 const COMMIT_SHA_REGEX = /^[0-9a-f]{40}$/;
 const REPO_FULL_NAME_REGEX = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 const ERROR_CODE_REGEX = /^[a-z0-9_]{1,40}$/;
-const FLAKY_CODES = new Set(['timeout', 'connection_error', 'budget_exceeded']);
 const MAX_SIMILARITY_FILES = 500;
 const MAX_SIMILARITY_FILE_BYTES = 512 * 1024;
 const SKIPPED_WORKSPACE_DIRS = new Set([
@@ -219,42 +222,11 @@ function extractRawScoringConfig(challengeConfig: unknown): unknown {
   return (challengeConfig as Record<string, unknown>).scoring;
 }
 
-function isRetryableFlakyTest(test: { status: string; code?: string }): boolean {
-  if (test.code === undefined || !FLAKY_CODES.has(test.code)) {
-    return false;
-  }
-  // node-crud emits budget_exceeded on skipped tests when the harness total budget runs out.
-  if (test.code === 'budget_exceeded') {
-    return test.status === 'skipped';
-  }
-  return test.status === 'failed' || test.status === 'error';
-}
-
 function shouldRetryFlaky(result: RunnerResult): boolean {
   if (result.report === null || !classifyRunnerResult(result).scorable) {
     return false;
   }
   return result.report.tests.some(isRetryableFlakyTest);
-}
-
-function selectAttemptIndex(attempts: readonly RunnerResult[], config: ScoringConfig): number {
-  if (attempts.length < 2) {
-    return 0;
-  }
-
-  const firstScore =
-    scoreRun({ report: attempts[0].report, findings: attempts[0].findings }, config).categories
-      .functional.score ?? 0;
-
-  if (!classifyRunnerResult(attempts[1]).scorable) {
-    return 0;
-  }
-
-  const secondScore =
-    scoreRun({ report: attempts[1].report, findings: attempts[1].findings }, config).categories
-      .functional.score ?? 0;
-
-  return secondScore > firstScore ? 1 : 0;
 }
 
 /**
@@ -438,7 +410,7 @@ export function createRunnerHandler(deps: CreateRunnerHandlerDeps): SubmissionHa
         attempts.push(secondResult);
       }
 
-      const selectedAttempt = selectAttemptIndex(attempts, scoringConfig);
+      const selectedAttempt = selectFlakyAttemptIndex(attempts, scoringConfig);
       const selected = attempts[selectedAttempt];
 
       if (selected.outcome === 'error') {

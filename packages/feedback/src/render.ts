@@ -10,6 +10,9 @@ export interface FlakyRetryFeedbackInfo {
   initialTotal: number;
   retryPassed: number;
   retryTotal: number;
+  changedTestIds?: string[];
+  changedTestIdsTotal?: number;
+  retryIncomplete?: boolean;
 }
 
 export interface FeedbackInput {
@@ -35,6 +38,7 @@ export type FeedbackRenderResult =
 
 const MAX_STATUS_DESCRIPTION_LENGTH = 140;
 const MAX_COMMENT_LENGTH = 4000;
+const MAX_COMMENT_CHANGED_TEST_IDS = 10;
 const VALID_TEST_ID_REGEX = /^[a-z0-9-]{1,64}$/;
 const VALID_CODE_SPAN_REGEX = /`[a-z0-9-]{1,64}`/g;
 
@@ -224,11 +228,48 @@ function renderCompletedComment(
     flakyRetry.retryPassed >= 0 &&
     flakyRetry.retryTotal >= 0
   ) {
-    lines.push(
-      flakyRetry.flakyDetected
-        ? `| Test stability: flaky test detected (initial ${flakyRetry.initialPassed} of ${flakyRetry.initialTotal}, retry ${flakyRetry.retryPassed} of ${flakyRetry.retryTotal}) |`
-        : `| Test stability: retried once (initial ${flakyRetry.initialPassed} of ${flakyRetry.initialTotal}, retry ${flakyRetry.retryPassed} of ${flakyRetry.retryTotal}) |`,
-    );
+    if (flakyRetry.retryIncomplete === true) {
+      lines.push(
+        `| Test stability: retry did not complete (initial ${flakyRetry.initialPassed} of ${flakyRetry.initialTotal}) |`,
+      );
+    } else if (flakyRetry.flakyDetected) {
+      lines.push(
+        `| Test stability: flaky test detected (initial ${flakyRetry.initialPassed} of ${flakyRetry.initialTotal}, retry ${flakyRetry.retryPassed} of ${flakyRetry.retryTotal}) |`,
+      );
+      const validChanged = Array.isArray(flakyRetry.changedTestIds)
+        ? Array.from(
+            new Set(
+              flakyRetry.changedTestIds.filter(
+                (id): id is string => typeof id === 'string' && VALID_TEST_ID_REGEX.test(id),
+              ),
+            ),
+          ).sort((a, b) => a.localeCompare(b))
+        : [];
+      if (validChanged.length > 0) {
+        const totalChanged =
+          typeof flakyRetry.changedTestIdsTotal === 'number' &&
+          Number.isInteger(flakyRetry.changedTestIdsTotal) &&
+          flakyRetry.changedTestIdsTotal >= validChanged.length
+            ? flakyRetry.changedTestIdsTotal
+            : validChanged.length;
+        if (mode === 'detailed') {
+          const shown = validChanged.slice(0, MAX_COMMENT_CHANGED_TEST_IDS);
+          const remaining = totalChanged - shown.length;
+          const listText = shown.map((id) => `\`${id}\``).join(', ');
+          lines.push(
+            remaining > 0
+              ? `| Changed tests: ${listText}, and ${remaining} more |`
+              : `| Changed tests: ${listText} |`,
+          );
+        } else {
+          lines.push(`| Changed tests: ${totalChanged} |`);
+        }
+      }
+    } else {
+      lines.push(
+        `| Test stability: retried once (initial ${flakyRetry.initialPassed} of ${flakyRetry.initialTotal}, retry ${flakyRetry.retryPassed} of ${flakyRetry.retryTotal}) |`,
+      );
+    }
   }
 
   const findingMessages = collectFindingMessages(score);
@@ -299,6 +340,12 @@ function assertNoNumericTotalScore(commentBody: string, score: ScoreResult): voi
     .replace(/^\| Recommended checks: \d+ of \d+ \|$/gm, '')
     .replace(
       /^\| Test stability: (?:flaky test detected|retried once) \(initial \d+ of \d+, retry \d+ of \d+\) \|$/gm,
+      '',
+    )
+    .replace(/^\| Test stability: retry did not complete \(initial \d+ of \d+\) \|$/gm, '')
+    .replace(/^\| Changed tests: \d+ \|$/gm, '')
+    .replace(
+      /^\| Changed tests: `[a-z0-9-]{1,64}`(?:, `[a-z0-9-]{1,64}`)*(?:, and \d+ more)? \|$/gm,
       '',
     )
     .replace(/^- and \d+ more$/gm, '')

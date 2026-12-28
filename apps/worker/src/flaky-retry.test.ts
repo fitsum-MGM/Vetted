@@ -30,7 +30,7 @@ describe('summarizeFlakyAttempts', () => {
     expect(summarizeFlakyAttempts([makeRunnerResult(4, 4)])).toBeUndefined();
   });
 
-  it('summarizes 2-attempt RunnerResults for persistence and PR feedback', () => {
+  it('summarizes 2-attempt RunnerResults with changedTestIds for persistence and PR feedback', () => {
     const summary = summarizeFlakyAttempts([makeRunnerResult(1, 4), makeRunnerResult(4, 4)]);
     expect(summary).toEqual({
       flakyDetected: true,
@@ -38,10 +38,11 @@ describe('summarizeFlakyAttempts', () => {
       initialTotal: 4,
       retryPassed: 4,
       retryTotal: 4,
+      changedTestIds: ['test-2', 'test-3', 'test-4'],
     });
   });
 
-  it('sets flakyDetected false when the retry does not pass more tests', () => {
+  it('sets flakyDetected false when every test has the same status on retry', () => {
     const summary = summarizeFlakyAttempts([makeRunnerResult(2, 4), makeRunnerResult(2, 4)]);
     expect(summary).toEqual({
       flakyDetected: false,
@@ -49,6 +50,7 @@ describe('summarizeFlakyAttempts', () => {
       initialTotal: 4,
       retryPassed: 2,
       retryTotal: 4,
+      changedTestIds: [],
     });
   });
 });
