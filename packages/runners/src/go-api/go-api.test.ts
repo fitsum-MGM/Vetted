@@ -221,10 +221,11 @@ describe('GoApiRunner', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].networkMode).toEqual({ kind: 'none' });
     expect(calls[0].allowExecTmp).toBe(true);
-    expect(calls[0].command).toEqual(['go', 'test', '-v', '-json', '-count=1', './...']);
+    expect(calls[0].command).toEqual(['go', 'test', '-p=1', '-v', '-json', '-count=1', './...']);
     expect(calls[0].env).toMatchObject({
       CGO_ENABLED: '0',
       GOPROXY: 'off',
+      GOMAXPROCS: '1',
     });
   });
 
@@ -532,5 +533,139 @@ describe('Go report completeness and stable package-aware test ids', () => {
     expect(reorderedByKey.get('example.com/orders::TestCreate')).toBe(
       baseByKey.get('example.com/orders::TestCreate'),
     );
+  });
+
+  it('reports out_of_memory (never compile_error) when go test is OOM-killed with build-failed output', async () => {
+    const dir = await makeTempWorkspace();
+    await writeFile(join(dir, 'go.mod'), 'module example.com/api\n\ngo 1.23\n');
+    const stdout = [
+      '{"Action":"start","Package":"example.com/api"}',
+      '{"Action":"output","Package":"example.com/api","Output":"FAIL\\texample.com/api [build failed]\\n"}',
+      '{"Action":"fail","Package":"example.com/api","Elapsed":0}',
+    ].join('\n');
+    const { sandbox } = makeMockSandbox((input) =>
+      input.command[1] === 'mod'
+        ? makeSandboxResult({ exitCode: 0 })
+        : makeSandboxResult({
+            exitCode: 1,
+            oomKilled: true,
+            stdout,
+            stderr: 'net: /usr/local/go/pkg/tool/linux_amd64/compile: signal: killed\n',
+          }),
+    );
+
+    const runner = createGoApiRunner({ sandbox, imageExists: () => Promise.resolve(true) });
+    const res = await runner.run({ workspaceDir: dir });
+
+    expect(res).toEqual({
+      outcome: 'completed',
+      report: null,
+      findings: [{ code: 'out_of_memory', level: 'error' }],
+    });
+  });
+
+  it('reports out_of_memory when go mod download is OOM-killed', async () => {
+    const dir = await makeTempWorkspace();
+    await writeFile(join(dir, 'go.mod'), 'module example.com/api\n\ngo 1.23\n');
+    const { sandbox } = makeMockSandbox(() =>
+      makeSandboxResult({ exitCode: 137, oomKilled: true }),
+    );
+    const runner = createGoApiRunner({ sandbox, imageExists: () => Promise.resolve(true) });
+    const res = await runner.run({ workspaceDir: dir });
+
+    expect(res).toEqual({
+      outcome: 'completed',
+      report: null,
+      findings: [{ code: 'out_of_memory', level: 'error' }],
+    });
+  });
+
+  it('still reports compile_error for a real compilation failure without OOM', async () => {
+    const dir = await makeTempWorkspace();
+    await writeFile(join(dir, 'go.mod'), 'module example.com/api\n\ngo 1.23\n');
+    const stdout = [
+      '{"ImportPath":"example.com/api","Action":"build-output","Output":"./main.go:5:2: undefined: nope\\n"}',
+      '{"ImportPath":"example.com/api","Action":"build-fail"}',
+      '{"Action":"fail","Package":"example.com/api","Elapsed":0}',
+    ].join('\n');
+    const { sandbox } = makeMockSandbox((input) =>
+      input.command[1] === 'mod'
+        ? makeSandboxResult({ exitCode: 0 })
+        : makeSandboxResult({ exitCode: 1, oomKilled: false, stdout }),
+    );
+    const runner = createGoApiRunner({ sandbox, imageExists: () => Promise.resolve(true) });
+    const res = await runner.run({ workspaceDir: dir });
+
+    expect(res.outcome).toBe('completed');
+    expect(res.findings).toEqual([]);
+    expect(res.report?.serverReady).toBe(false);
+    expect(res.report?.tests).toEqual([
+      {
+        id: 'go-build',
+        requirement: 'BUILD',
+        level: 'required',
+        status: 'error',
+        durationMs: 0,
+        code: 'compile_error',
+      },
+    ]);
+  });
+
+  it('limits parallel compile jobs in both go test and go vet and flags go vet OOM', async () => {
+    const dir = await makeTempWorkspace();
+    await writeFile(join(dir, 'go.mod'), 'module example.com/api\n\ngo 1.23\n');
+    await writeFile(join(dir, 'main.go'), 'package main\nfunc main() {}\n');
+
+    const { sandbox, calls } = makeMockSandbox((input) => {
+      if (input.command[1] === 'vet') {
+        return makeSandboxResult({ exitCode: 1, oomKilled: true });
+      }
+      return makeSandboxResult({ exitCode: 0 });
+    });
+
+    const runner = createGoApiRunner({ sandbox, imageExists: () => Promise.resolve(true) });
+    await runner.runTests({ workspaceDir: dir });
+    const analysis = await runner.analyze({ workspaceDir: dir });
+
+    const testCall = calls.find((c) => c.command[0] === 'go' && c.command[1] === 'test');
+    const vetCall = calls.find((c) => c.command[0] === 'go' && c.command[1] === 'vet');
+
+    expect(testCall?.command).toContain('-p=1');
+    expect(testCall?.env?.GOMAXPROCS).toBe('1');
+    expect(vetCall?.command).toContain('-p=1');
+    expect(vetCall?.env?.GOMAXPROCS).toBe('1');
+    expect(analysis.lint.findings).toContain('go vet exceeded memory limit');
+  });
+
+  it('adds zero lint error or warning counts when go vet is OOM-killed despite countable output lines', async () => {
+    const dir = await makeTempWorkspace();
+    await writeFile(join(dir, 'go.mod'), 'module example.com/api\n\ngo 1.23\n');
+    await writeFile(join(dir, 'main.go'), 'package main\nfunc main() {}\n');
+
+    const vetStdout = './main.go:4:2: unreachable code\n';
+    const vetStderr = './main.go:9:5: fmt.Printf format %d has arg s of wrong type string\n';
+    // Sanity check that the parser would normally count both lines.
+    expect(parseGoVetOutput(vetStdout, vetStderr).errorCount).toBe(2);
+
+    const { sandbox } = makeMockSandbox((input) => {
+      if (input.command[1] === 'vet') {
+        return makeSandboxResult({
+          exitCode: 1,
+          oomKilled: true,
+          stdout: vetStdout,
+          stderr: vetStderr,
+        });
+      }
+      return makeSandboxResult({ exitCode: 0 });
+    });
+
+    const runner = createGoApiRunner({ sandbox, imageExists: () => Promise.resolve(true) });
+    const analysis = await runner.analyze({ workspaceDir: dir });
+
+    expect(analysis.lint).toEqual({
+      errorCount: 0,
+      warningCount: 0,
+      findings: ['go vet exceeded memory limit'],
+    });
   });
 });

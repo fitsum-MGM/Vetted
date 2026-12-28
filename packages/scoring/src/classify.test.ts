@@ -160,4 +160,14 @@ describe('classifyRunnerResult', () => {
       ),
     ).toEqual({ scorable: false, reason: 'too_many_tests' });
   });
+
+  it('treats out_of_memory as unscorable even with a non-null report', () => {
+    expect(
+      classifyRunnerResult(
+        makeRunnerResult({
+          findings: [{ code: 'out_of_memory', level: 'error' }],
+        }),
+      ),
+    ).toEqual({ scorable: false, reason: 'out_of_memory' });
+  });
 });

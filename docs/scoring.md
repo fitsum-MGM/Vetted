@@ -79,6 +79,7 @@ Before scoring, `classifyRunnerResult` determines whether a runner result is can
 | Finding `harness_failed`                  | No       | `error` (`unscorable_harness_failed`)      |
 | Finding `output_truncated`                | No       | `error` (`unscorable_output_truncated`)    |
 | Finding `too_many_tests`                  | No       | `error` (`unscorable_too_many_tests`)      |
+| Finding `out_of_memory`                   | No       | `error` (`unscorable_out_of_memory`)       |
 | `report !== null`                         | Yes      | Scored (even if `serverReady === false`)   |
 | `report === null` with `missing_entry`    | Yes      | Scored (`0` functional/checklist)          |
 | `report === null` without `missing_entry` | No       | `error` (`unscorable_no_report`)           |

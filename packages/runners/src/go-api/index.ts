@@ -262,7 +262,8 @@ export function createGoApiRunner(options: CreateGoApiRunnerOptions): GoApiRunne
 
     const result = await options.sandbox.run({
       image: baseImage,
-      command: ['go', 'test', '-v', '-json', '-count=1', './...'],
+      // Limit parallel package compilation and GOMAXPROCS to match the 1-CPU / 512m sandbox.
+      command: ['go', 'test', '-p=1', '-v', '-json', '-count=1', './...'],
       workspaceDir: ctx.workspaceDir,
       networkMode: { kind: 'none' },
       // `go test` compiles and executes *.test binaries under /tmp, so only this phase opts into exec tmpfs.
@@ -270,6 +271,7 @@ export function createGoApiRunner(options: CreateGoApiRunnerOptions): GoApiRunne
       env: {
         CGO_ENABLED: '0',
         GOPROXY: 'off',
+        GOMAXPROCS: '1',
         GOMODCACHE: '/tmp/gomodcache',
         GOCACHE: '/tmp/gocache',
         HOME: '/tmp',
@@ -356,6 +358,18 @@ export function createGoApiRunner(options: CreateGoApiRunnerOptions): GoApiRunne
       };
     }
 
+    if (installResult.oomKilled) {
+      input.logger?.warn(
+        { runner: 'go-api', phase: 'install' },
+        'Go module download exceeded sandbox memory limit',
+      );
+      return {
+        outcome: 'completed',
+        report: null,
+        findings: [{ code: 'out_of_memory', level: 'error' }],
+      };
+    }
+
     if (!installResult.ok) {
       input.logger?.warn(
         { runner: 'go-api', phase: 'install', exitCode: installResult.exitCode },
@@ -386,6 +400,18 @@ export function createGoApiRunner(options: CreateGoApiRunnerOptions): GoApiRunne
         outcome: 'timed_out',
         report: null,
         findings: [{ code: 'harness_timeout', level: 'error' }],
+      };
+    }
+
+    if (testResult.oomKilled) {
+      input.logger?.warn(
+        { runner: 'go-api', phase: 'runTests' },
+        'Go build or test execution exceeded sandbox memory limit',
+      );
+      return {
+        outcome: 'completed',
+        report: null,
+        findings: [{ code: 'out_of_memory', level: 'error' }],
       };
     }
 
