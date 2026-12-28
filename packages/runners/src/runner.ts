@@ -45,6 +45,7 @@ export const FINDING_CODES = [
   'harness_failed',
   'output_truncated',
   'too_many_tests',
+  'out_of_memory',
 ] as const;
 
 export const FindingCodeSchema = z.enum(FINDING_CODES);

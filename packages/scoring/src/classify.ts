@@ -7,6 +7,7 @@ export type UnscorableReason =
   | 'harness_timeout'
   | 'output_truncated'
   | 'too_many_tests'
+  | 'out_of_memory'
   | 'no_report';
 
 export type RunnerClassification =
@@ -43,6 +44,10 @@ export function classifyRunnerResult(result: RunnerResult): RunnerClassification
 
   if (hasFindingCode(result.findings, 'too_many_tests')) {
     return { scorable: false, reason: 'too_many_tests' };
+  }
+
+  if (hasFindingCode(result.findings, 'out_of_memory')) {
+    return { scorable: false, reason: 'out_of_memory' };
   }
 
   if (result.report !== null || hasFindingCode(result.findings, 'missing_entry')) {

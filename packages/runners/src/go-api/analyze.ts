@@ -609,6 +609,7 @@ async function analyzeLintInSandbox(
   const goEnv = {
     CGO_ENABLED: '0',
     GOPROXY: 'off',
+    GOMAXPROCS: '1',
     GOMODCACHE: '/tmp/gomodcache',
     GOCACHE: '/tmp/gocache',
     HOME: '/tmp',
@@ -638,20 +639,25 @@ async function analyzeLintInSandbox(
   try {
     const vetResult = await options.sandbox.run({
       image,
-      command: ['go', 'vet', './...'],
+      // Limit parallel compilation during go vet to match the 1-CPU / 512m sandbox.
+      command: ['go', 'vet', '-p=1', './...'],
       workspaceDir: ctx.workspaceDir,
       networkMode: { kind: 'none' },
       env: goEnv,
       limits,
       signal: ctx.signal,
     });
-    const parsedVet = parseGoVetOutput(vetResult.stdout, vetResult.stderr);
-    errorCount += parsedVet.errorCount;
-    for (const item of parsedVet.findings) {
-      if (findings.length >= MAX_LINT_FINDINGS) {
-        break;
+    if (vetResult.oomKilled) {
+      findings.push('go vet exceeded memory limit');
+    } else {
+      const parsedVet = parseGoVetOutput(vetResult.stdout, vetResult.stderr);
+      errorCount += parsedVet.errorCount;
+      for (const item of parsedVet.findings) {
+        if (findings.length >= MAX_LINT_FINDINGS) {
+          break;
+        }
+        findings.push(item);
       }
-      findings.push(item);
     }
   } catch {
     findings.push('go vet check failed to execute');
