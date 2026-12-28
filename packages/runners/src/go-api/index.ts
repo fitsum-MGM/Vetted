@@ -18,7 +18,13 @@ import type {
   RunnerResult,
 } from '../runner.js';
 import { analyzeGoApiWorkspace } from './analyze.js';
-import { parseGoTestJson, toHarnessReport, type GoParsedTestCase } from './go-test-parser.js';
+import {
+  GoReportIncompleteError,
+  MAX_REPORT_TESTS,
+  parseGoTestJson,
+  toHarnessReport,
+  type GoParsedTestCase,
+} from './go-test-parser.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -71,6 +77,7 @@ export interface GoTestRunResult {
   compileFailed: boolean;
   timedOut: boolean;
   oomKilled: boolean;
+  outputTruncated: boolean;
   testsPassed: number;
   testsTotal: number;
   testsFailed: number;
@@ -275,6 +282,8 @@ export function createGoApiRunner(options: CreateGoApiRunnerOptions): GoApiRunne
     const ok =
       !result.timedOut &&
       !result.oomKilled &&
+      !result.outputTruncated &&
+      parsed.tests.length <= MAX_REPORT_TESTS &&
       !parsed.compileFailed &&
       result.exitCode === 0 &&
       parsed.testsFailed === 0;
@@ -284,6 +293,7 @@ export function createGoApiRunner(options: CreateGoApiRunnerOptions): GoApiRunne
       compileFailed: parsed.compileFailed,
       timedOut: result.timedOut,
       oomKilled: result.oomKilled,
+      outputTruncated: result.outputTruncated,
       testsPassed: parsed.testsPassed,
       testsTotal: parsed.testsTotal,
       testsFailed: parsed.testsFailed,
@@ -379,16 +389,52 @@ export function createGoApiRunner(options: CreateGoApiRunnerOptions): GoApiRunne
       };
     }
 
-    const report = toHarnessReport({
-      testsPassed: testResult.testsPassed,
-      testsTotal: testResult.testsTotal,
-      testsFailed: testResult.testsFailed,
-      testsSkipped: testResult.testsSkipped,
-      failingTests: testResult.failingTests,
-      compileFailed: testResult.compileFailed,
-      rawLogs: testResult.rawLogs,
-      tests: testResult.tests,
-    });
+    if (testResult.outputTruncated) {
+      input.logger?.warn(
+        { runner: 'go-api', phase: 'runTests' },
+        'Go test output was truncated by sandbox limit',
+      );
+      return {
+        outcome: 'completed',
+        report: null,
+        findings: [{ code: 'output_truncated', level: 'error' }],
+      };
+    }
+
+    if (testResult.tests.length > MAX_REPORT_TESTS) {
+      input.logger?.warn(
+        { runner: 'go-api', phase: 'runTests', testsTotal: testResult.tests.length },
+        'Go test report exceeded maximum test count',
+      );
+      return {
+        outcome: 'completed',
+        report: null,
+        findings: [{ code: 'too_many_tests', level: 'error' }],
+      };
+    }
+
+    let report;
+    try {
+      report = toHarnessReport({
+        testsPassed: testResult.testsPassed,
+        testsTotal: testResult.testsTotal,
+        testsFailed: testResult.testsFailed,
+        testsSkipped: testResult.testsSkipped,
+        failingTests: testResult.failingTests,
+        compileFailed: testResult.compileFailed,
+        rawLogs: testResult.rawLogs,
+        tests: testResult.tests,
+      });
+    } catch (err: unknown) {
+      if (err instanceof GoReportIncompleteError) {
+        return {
+          outcome: 'completed',
+          report: null,
+          findings: [{ code: err.code, level: 'error' }],
+        };
+      }
+      throw err;
+    }
 
     input.logger?.info(
       {

@@ -80,6 +80,9 @@ export {
   type AnalyzeGoApiOptions,
 } from './go-api/analyze.js';
 export {
+  GoReportIncompleteError,
+  MAX_REPORT_TESTS,
+  buildGoTestId,
   parseGoTestJson,
   toHarnessReport,
   type GoParsedTestCase,

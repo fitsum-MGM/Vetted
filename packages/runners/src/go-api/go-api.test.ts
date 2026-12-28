@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   GO_API_DEFAULT_IMAGE,
   analyzeGoApiWorkspace,
+  buildGoTestId,
   createGoApiRunner,
   measureGoCyclomaticComplexity,
   parseGoTestJson,
@@ -88,9 +89,13 @@ describe('parseGoTestJson & toHarnessReport', () => {
     expect(report.harness.id).toBe('go-api');
     expect(report.serverReady).toBe(true);
     expect(report.tests).toHaveLength(2);
-    expect(report.tests[0]).toMatchObject({ id: 'testhealth', status: 'passed', durationMs: 15 });
+    expect(report.tests[0]).toMatchObject({
+      id: buildGoTestId('example.com/api', 'TestHealth'),
+      status: 'passed',
+      durationMs: 15,
+    });
     expect(report.tests[1]).toMatchObject({
-      id: 'testcreateitem',
+      id: buildGoTestId('example.com/api', 'TestCreateItem'),
       status: 'passed',
       durationMs: 42,
     });
@@ -389,5 +394,143 @@ describe('Go lint, complexity, hygiene, and documentation analysis', () => {
       hasSetupInstructions: true,
       findings: [],
     });
+  });
+});
+
+describe('Go report completeness and stable package-aware test ids', () => {
+  function makeGoTestLines(
+    entries: Array<{ pkg: string; name: string; status?: 'pass' | 'fail' }>,
+  ): string {
+    return entries
+      .flatMap(({ pkg, name, status = 'pass' }) => [
+        JSON.stringify({ Action: 'run', Package: pkg, Test: name }),
+        JSON.stringify({ Action: status, Package: pkg, Test: name, Elapsed: 0.01 }),
+      ])
+      .join('\n');
+  }
+
+  it('accepts exactly 200 tests without error', () => {
+    const entries = Array.from({ length: 200 }, (_, i) => ({
+      pkg: 'example.com/api',
+      name: `TestCase${i}`,
+    }));
+    const parsed = parseGoTestJson(makeGoTestLines(entries), '', 0);
+    const report = toHarnessReport(parsed);
+
+    expect(report.tests).toHaveLength(200);
+    expect(new Set(report.tests.map((t) => t.id)).size).toBe(200);
+  });
+
+  it('rejects 201 tests as incomplete in toHarnessReport and runner.run()', async () => {
+    const entries = Array.from({ length: 201 }, (_, i) => ({
+      pkg: 'example.com/api',
+      name: `TestCase${i}`,
+    }));
+    const stdout = makeGoTestLines(entries);
+    const parsed = parseGoTestJson(stdout, '', 0);
+
+    expect(() => toHarnessReport(parsed)).toThrow();
+
+    const dir = await makeTempWorkspace();
+    await writeFile(join(dir, 'go.mod'), 'module example.com/api\n\ngo 1.23\n');
+    const { sandbox } = makeMockSandbox((input) =>
+      input.command[1] === 'mod'
+        ? makeSandboxResult({ exitCode: 0 })
+        : makeSandboxResult({ exitCode: 0, stdout }),
+    );
+    const runner = createGoApiRunner({ sandbox, imageExists: () => Promise.resolve(true) });
+    const res = await runner.run({ workspaceDir: dir });
+
+    expect(res).toEqual({
+      outcome: 'completed',
+      report: null,
+      findings: [{ code: 'too_many_tests', level: 'error' }],
+    });
+  });
+
+  it('marks truncated sandbox output as incomplete and unscorable even when exitCode is 0', async () => {
+    const dir = await makeTempWorkspace();
+    await writeFile(join(dir, 'go.mod'), 'module example.com/api\n\ngo 1.23\n');
+    const stdout = makeGoTestLines([{ pkg: 'example.com/api', name: 'TestHealth' }]);
+    const { sandbox } = makeMockSandbox((input) =>
+      input.command[1] === 'mod'
+        ? makeSandboxResult({ exitCode: 0 })
+        : makeSandboxResult({ exitCode: 0, stdout, outputTruncated: true }),
+    );
+    const runner = createGoApiRunner({ sandbox, imageExists: () => Promise.resolve(true) });
+    const testRes = await runner.runTests({ workspaceDir: dir });
+    expect(testRes.ok).toBe(false);
+
+    const runRes = await runner.run({ workspaceDir: dir });
+    expect(runRes).toEqual({
+      outcome: 'completed',
+      report: null,
+      findings: [{ code: 'output_truncated', level: 'error' }],
+    });
+  });
+
+  it('generates distinct readable hashed ids for the same test name in two packages', () => {
+    const stdout = makeGoTestLines([
+      { pkg: 'example.com/users', name: 'TestCreate' },
+      { pkg: 'example.com/orders', name: 'TestCreate' },
+    ]);
+    const report = toHarnessReport(parseGoTestJson(stdout, '', 0));
+
+    expect(report.tests).toHaveLength(2);
+    const [first, second] = report.tests;
+    expect(first.id).toMatch(/^testcreate-[a-f0-9]{8}$/);
+    expect(second.id).toMatch(/^testcreate-[a-f0-9]{8}$/);
+    expect(first.id).not.toBe(second.id);
+  });
+
+  it('keeps long test names within 64 chars and distinguishes shared long prefixes', () => {
+    const prefix = 'TestVeryLongDescriptiveHandlerScenarioWithManyWordsAndDetails';
+    const stdout = makeGoTestLines([
+      { pkg: 'example.com/api', name: `${prefix}Alpha` },
+      { pkg: 'example.com/api', name: `${prefix}Beta` },
+    ]);
+    const report = toHarnessReport(parseGoTestJson(stdout, '', 0));
+
+    expect(report.tests).toHaveLength(2);
+    for (const t of report.tests) {
+      expect(t.id.length).toBeLessThanOrEqual(64);
+      expect(t.id).toMatch(/^[a-z0-9-]{1,64}$/);
+      expect(t.id).toMatch(/-[a-f0-9]{8}$/);
+    }
+    expect(report.tests[0].id).not.toBe(report.tests[1].id);
+  });
+
+  it('keeps the exact same id for a test when other tests are added or reordered', () => {
+    const baseStdout = makeGoTestLines([
+      { pkg: 'example.com/users', name: 'TestCreate' },
+      { pkg: 'example.com/orders', name: 'TestCreate' },
+    ]);
+    const reorderedWithExtraStdout = makeGoTestLines([
+      { pkg: 'example.com/alpha', name: 'TestCreate' },
+      { pkg: 'example.com/orders', name: 'TestCreate' },
+      { pkg: 'example.com/users', name: 'TestCreate' },
+    ]);
+
+    const baseParsed = parseGoTestJson(baseStdout, '', 0);
+    const baseReport = toHarnessReport(baseParsed);
+    const reorderedParsed = parseGoTestJson(reorderedWithExtraStdout, '', 0);
+    const reorderedReport = toHarnessReport(reorderedParsed);
+
+    const baseByKey = new Map(
+      baseParsed.tests.map((t, i) => [`${t.packageName}::${t.name}`, baseReport.tests[i].id]),
+    );
+    const reorderedByKey = new Map(
+      reorderedParsed.tests.map((t, i) => [
+        `${t.packageName}::${t.name}`,
+        reorderedReport.tests[i].id,
+      ]),
+    );
+
+    expect(reorderedByKey.get('example.com/users::TestCreate')).toBe(
+      baseByKey.get('example.com/users::TestCreate'),
+    );
+    expect(reorderedByKey.get('example.com/orders::TestCreate')).toBe(
+      baseByKey.get('example.com/orders::TestCreate'),
+    );
   });
 });

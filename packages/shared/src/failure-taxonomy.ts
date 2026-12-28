@@ -6,6 +6,8 @@ export const FAILURE_REASONS = [
   'clone_failed',
   'github_api_error',
   'stale_run_recovered',
+  'unscorable_output_truncated',
+  'unscorable_too_many_tests',
   'unknown_error',
 ] as const;
 
@@ -60,6 +62,18 @@ export const FAILURE_REASON_DESCRIPTIONS: Readonly<Record<FailureReason, Failure
     label: 'Stale Run Recovered',
     description: 'The previous grading run stalled and was recovered for retry.',
     isInfrastructureError: true,
+  },
+  unscorable_output_truncated: {
+    reason: 'unscorable_output_truncated',
+    label: 'Test Output Truncated',
+    description: 'Test output exceeded the sandbox byte limit and the report was incomplete.',
+    isInfrastructureError: false,
+  },
+  unscorable_too_many_tests: {
+    reason: 'unscorable_too_many_tests',
+    label: 'Too Many Tests',
+    description: 'Test output exceeded the maximum of 200 tests and the report was incomplete.',
+    isInfrastructureError: false,
   },
   unknown_error: {
     reason: 'unknown_error',

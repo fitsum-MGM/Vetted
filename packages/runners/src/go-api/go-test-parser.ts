@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { HarnessReportSchema, type HarnessReport, type TestResult } from '../report.js';
 
 export interface GoTestJsonEvent {
@@ -30,7 +31,24 @@ export interface GoTestParseResult {
 
 const MAX_DURATION_MS = 60_000;
 const MAX_TEST_ID_LEN = 64;
+const TEST_ID_HASH_LEN = 8;
+// Reserve 8 hex chars + '-' separator so slug + '-' + hash always fits in 64 chars.
+const MAX_TEST_ID_SLUG_LEN = MAX_TEST_ID_LEN - TEST_ID_HASH_LEN - 1;
 const MAX_OUTPUT_LINES_PER_TEST = 100;
+export const MAX_REPORT_TESTS = 200;
+
+/**
+ * Thrown when a Go test run cannot be represented completely as a HarnessReport.
+ */
+export class GoReportIncompleteError extends Error {
+  readonly code: 'output_truncated' | 'too_many_tests';
+
+  constructor(code: 'output_truncated' | 'too_many_tests', message: string) {
+    super(message);
+    this.name = 'GoReportIncompleteError';
+    this.code = code;
+  }
+}
 
 function clampDurationMs(elapsedSeconds: unknown): number {
   if (
@@ -43,28 +61,26 @@ function clampDurationMs(elapsedSeconds: unknown): number {
   return Math.min(MAX_DURATION_MS, Math.round(elapsedSeconds * 1000));
 }
 
-function sanitizeTestId(rawName: string, usedIds: Set<string>): string {
-  const baseRaw = rawName
+/**
+ * Build a stable, package-aware Go test id (`<slug>-<sha256-8hex>`) within 64 chars.
+ */
+export function buildGoTestId(packageName: string, testName: string): string {
+  const hash = createHash('sha256')
+    .update(packageName)
+    .update('\0')
+    .update(testName)
+    .digest('hex')
+    .slice(0, TEST_ID_HASH_LEN);
+
+  const slugRaw = testName
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
-  const base = (baseRaw.length > 0 ? baseRaw : 'go-test').slice(0, MAX_TEST_ID_LEN);
+  const slug = (slugRaw.length > 0 ? slugRaw : 'go-test')
+    .slice(0, MAX_TEST_ID_SLUG_LEN)
+    .replace(/-+$/g, '');
 
-  if (!usedIds.has(base)) {
-    usedIds.add(base);
-    return base;
-  }
-
-  for (let suffix = 2; suffix < 10_000; suffix += 1) {
-    const suffixStr = `-${suffix}`;
-    const candidate = `${base.slice(0, MAX_TEST_ID_LEN - suffixStr.length)}${suffixStr}`;
-    if (!usedIds.has(candidate)) {
-      usedIds.add(candidate);
-      return candidate;
-    }
-  }
-
-  return `go-test-${usedIds.size + 1}`;
+  return `${slug.length > 0 ? slug : 'go-test'}-${hash}`;
 }
 
 /**
@@ -205,11 +221,17 @@ export function parseGoTestJson(
  * Convert parsed Go test results into a validated HarnessReport for scoring.
  */
 export function toHarnessReport(parsed: GoTestParseResult): HarnessReport {
-  const usedIds = new Set<string>();
+  if (parsed.tests.length > MAX_REPORT_TESTS) {
+    throw new GoReportIncompleteError(
+      'too_many_tests',
+      `Go test report has ${parsed.tests.length} tests, exceeding the limit of ${MAX_REPORT_TESTS}`,
+    );
+  }
+
   const reportTests: TestResult[] = [];
 
-  for (const test of parsed.tests.slice(0, 200)) {
-    const id = sanitizeTestId(test.name, usedIds);
+  for (const test of parsed.tests) {
+    const id = buildGoTestId(test.packageName, test.name);
     reportTests.push({
       id,
       requirement: 'GO-TEST',
