@@ -15,3 +15,4 @@
 | [ADR-012](012-scoring-model.md)                       | Deterministic Integer Scoring Model and Advisory Adjustments    | Accepted |
 | [ADR-013](013-pr-feedback.md)                         | GitHub PR Feedback Sync                                         | Accepted |
 | [ADR-014](014-go-test-exec-tmpfs.md)                  | Executable Temporary Filesystem Only for Go Test Phase          | Accepted |
+| [ADR-015](015-pr-review-mode.md)                      | PR Review Mode for Open-Source Repositories                     | Proposed |
