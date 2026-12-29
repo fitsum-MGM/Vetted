@@ -163,6 +163,8 @@ Constraints:
 
 ### 9.1 Threat model
 
+For the full code-backed threat model (flow diagram, assets, trust boundaries, per-threat controls, proving tests, residual risks, planned open-source PR changes, and doc-vs-code discrepancies), see [docs/threat-model.md](threat-model.md).
+
 | Threat                         | Example                                             | Mitigation                                                                                                       |
 | ------------------------------ | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | Data theft                     | Candidate code reads environment variables or files | No secrets in the sandbox; clean environment; nothing mounted except the code                                    |
