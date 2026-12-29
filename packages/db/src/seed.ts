@@ -1,4 +1,4 @@
-import { UserRole, type PrismaClient } from './generated/prisma/client.js';
+import { type Prisma, UserRole, type PrismaClient } from './generated/prisma/client.js';
 
 // Leading "!" can never verify against any password hash algorithm; real hashing arrives with the auth phase.
 export const LOCKED_PASSWORD_HASH = '!locked-no-login';
@@ -57,12 +57,34 @@ const SAMPLE_CHALLENGES = [
   },
 ] as const;
 
+const GO_TASKS_API_TEST_SUITE = 'go-tasks-api';
+
 const GO_TASKS_API_CHALLENGE = {
   name: 'Go Tasks API Challenge',
   repo: 'example-org/go-tasks-api',
   runnerType: 'go-api',
-  config: SAMPLE_CONFIG,
+  config: {
+    ...SAMPLE_CONFIG,
+    testSuite: GO_TASKS_API_TEST_SUITE,
+  },
 } as const;
+
+function withTestSuite(existingConfig: unknown, testSuite: string): Record<string, unknown> {
+  if (
+    typeof existingConfig === 'object' &&
+    existingConfig !== null &&
+    !Array.isArray(existingConfig)
+  ) {
+    return {
+      ...(existingConfig as Record<string, unknown>),
+      testSuite,
+    };
+  }
+  return {
+    ...SAMPLE_CONFIG,
+    testSuite,
+  };
+}
 
 /**
  * Idempotently seed sample challenges and a reviewer user.
@@ -78,11 +100,7 @@ export async function runSeed(client: PrismaClient, options?: SeedOptions): Prom
 
   const includeGoTasksApi =
     options?.includeGoTasksApi === true || process.env.SEED_GO_TASKS_API === '1';
-  const challengesToSeed = includeGoTasksApi
-    ? [...SAMPLE_CHALLENGES, GO_TASKS_API_CHALLENGE]
-    : [...SAMPLE_CHALLENGES];
-
-  for (const challenge of challengesToSeed) {
+  for (const challenge of SAMPLE_CHALLENGES) {
     await client.challenge.upsert({
       where: { repo: challenge.repo },
       update: {
@@ -97,6 +115,35 @@ export async function runSeed(client: PrismaClient, options?: SeedOptions): Prom
         config: challenge.config,
       },
     });
+  }
+
+  if (includeGoTasksApi) {
+    const existingGo = await client.challenge.findUnique({
+      where: { repo: GO_TASKS_API_CHALLENGE.repo },
+      select: { config: true },
+    });
+    if (existingGo) {
+      await client.challenge.update({
+        where: { repo: GO_TASKS_API_CHALLENGE.repo },
+        data: {
+          name: GO_TASKS_API_CHALLENGE.name,
+          runnerType: GO_TASKS_API_CHALLENGE.runnerType,
+          config: withTestSuite(
+            existingGo.config,
+            GO_TASKS_API_TEST_SUITE,
+          ) as Prisma.InputJsonValue,
+        },
+      });
+    } else {
+      await client.challenge.create({
+        data: {
+          name: GO_TASKS_API_CHALLENGE.name,
+          repo: GO_TASKS_API_CHALLENGE.repo,
+          runnerType: GO_TASKS_API_CHALLENGE.runnerType,
+          config: GO_TASKS_API_CHALLENGE.config,
+        },
+      });
+    }
   }
 
   await client.user.upsert({

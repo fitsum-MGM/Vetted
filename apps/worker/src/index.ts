@@ -92,11 +92,23 @@ async function buildHandler(): Promise<SubmissionHandler> {
   }
   const harnessDir = stageHarnessDir(harnessSourceDir, config.SANDBOX_ROOT!, 'node-crud');
 
+  const goTasksApiCandidates = [
+    resolve(__dirname, '../../../fixtures/challenges/go-tasks-api/official-tests'),
+    resolve(__dirname, '../../fixtures/challenges/go-tasks-api/official-tests'),
+  ];
+  const goTasksApiTestsDir = goTasksApiCandidates.find((p) => existsSync(p));
+  if (!goTasksApiTestsDir) {
+    throw new Error('Unable to locate fixtures/challenges/go-tasks-api/official-tests directory');
+  }
+
   const registry = createWorkerRunnerRegistry({
     sandbox,
     harnessDir,
     nodeCrudDepsImage: config.NODE_CRUD_DEPS_IMAGE,
     nodeCrudHarnessImage: config.NODE_CRUD_HARNESS_IMAGE,
+    goTestSuites: {
+      'go-tasks-api': goTasksApiTestsDir,
+    },
   });
 
   return createRunnerHandler({

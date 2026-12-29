@@ -18,7 +18,12 @@ import {
   type SandboxRunInput,
   type SandboxRunner,
 } from '@grader/sandbox';
-import { resolveScoringConfig, scoreResultSchema, scoreRun } from '@grader/scoring';
+import {
+  classifyRunnerResult,
+  resolveScoringConfig,
+  scoreResultSchema,
+  scoreRun,
+} from '@grader/scoring';
 import {
   compareFingerprints,
   computeFileHash,
@@ -27,6 +32,8 @@ import {
   type SourceFile,
 } from '@grader/similarity';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+
+import { createWorkerRunnerRegistry } from './runner-registry.js';
 
 const FIXTURES_ROOT = fileURLToPath(
   new URL('../../../fixtures/challenges/go-tasks-api', import.meta.url),
@@ -336,21 +343,56 @@ describe.runIf(process.env.RUN_DOCKER_TESTS === '1')(
       rmSync(rootDir, { recursive: true, force: true });
     });
 
-    it('runs official tests against perfect sample inside golang:1.23-alpine', async () => {
-      const ws = mkdtempSync(join(rootDir, 'perfect-'));
+    it('runs official tests against perfect sample through createWorkerRunnerRegistry in real Docker', async () => {
+      const ws = mkdtempSync(join(rootDir, 'perfect-registry-'));
       cpSync(join(SAMPLES_DIR, 'perfect'), ws, { recursive: true });
       makeWorldReadable(ws);
 
       const sandbox = createSandboxRunner({ root: rootDir });
-      const runner = createGoApiRunner({
+      const registry = createWorkerRunnerRegistry({
         sandbox,
-        testFilesDir: OFFICIAL_TESTS_DIR,
+        harnessDir: rootDir,
+        nodeCrudDepsImage: 'grader-node-crud-deps:1',
+        nodeCrudHarnessImage: 'node:26-slim',
+        goTestSuites: {
+          'go-tasks-api': OFFICIAL_TESTS_DIR,
+        },
       });
+      const runner = registry.get('go-api');
 
-      const res = await runner.run({ workspaceDir: ws });
+      const res = await runner.run({ workspaceDir: ws, testSuite: 'go-tasks-api' });
       expect(res.outcome).toBe('completed');
       expect(res.report?.tests).toHaveLength(4);
       expect(res.report?.tests.every((t) => t.status === 'passed')).toBe(true);
+      expect(classifyRunnerResult(res)).toEqual({ scorable: true });
+    }, 120_000);
+
+    it('marks missing or unknown testSuite as unscorable no_tests through createWorkerRunnerRegistry', async () => {
+      const ws = mkdtempSync(join(rootDir, 'missing-suite-'));
+      cpSync(join(SAMPLES_DIR, 'perfect'), ws, { recursive: true });
+      makeWorldReadable(ws);
+
+      const sandbox = createSandboxRunner({ root: rootDir });
+      const registry = createWorkerRunnerRegistry({
+        sandbox,
+        harnessDir: rootDir,
+        nodeCrudDepsImage: 'grader-node-crud-deps:1',
+        nodeCrudHarnessImage: 'node:26-slim',
+        goTestSuites: {
+          'go-tasks-api': OFFICIAL_TESTS_DIR,
+        },
+      });
+      const runner = registry.get('go-api');
+
+      for (const testSuite of [undefined, 'unknown-suite', '../go-tasks-api']) {
+        const res = await runner.run({ workspaceDir: ws, testSuite });
+        expect(res).toEqual({
+          outcome: 'completed',
+          report: null,
+          findings: [{ code: 'no_tests', level: 'error' }],
+        });
+        expect(classifyRunnerResult(res)).toEqual({ scorable: false, reason: 'no_tests' });
+      }
     }, 120_000);
   },
 );

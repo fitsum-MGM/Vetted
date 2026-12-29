@@ -10,6 +10,8 @@ on:
       - 'packages/runners/**'
       - 'challenges/node-crud/**'
       - 'fixtures/challenges/go-tasks-api/**'
+      - 'apps/worker/src/runner-registry.ts'
+      - 'apps/worker/src/runner-handler.ts'
       - 'apps/worker/src/go-tasks-api.integration.test.ts'
       - '.github/workflows/sandbox-hostile.yml'
   push:
@@ -20,6 +22,8 @@ on:
       - 'packages/runners/**'
       - 'challenges/node-crud/**'
       - 'fixtures/challenges/go-tasks-api/**'
+      - 'apps/worker/src/runner-registry.ts'
+      - 'apps/worker/src/runner-handler.ts'
       - 'apps/worker/src/go-tasks-api.integration.test.ts'
       - '.github/workflows/sandbox-hostile.yml'
   schedule:

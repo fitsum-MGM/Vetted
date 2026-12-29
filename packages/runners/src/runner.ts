@@ -46,6 +46,7 @@ export const FINDING_CODES = [
   'output_truncated',
   'too_many_tests',
   'out_of_memory',
+  'no_tests',
 ] as const;
 
 export const FindingCodeSchema = z.enum(FINDING_CODES);
@@ -125,6 +126,7 @@ export interface RunnerLogger {
 
 export interface RunnerInput {
   workspaceDir: string;
+  testSuite?: string;
   signal?: AbortSignal;
   logger?: RunnerLogger;
 }

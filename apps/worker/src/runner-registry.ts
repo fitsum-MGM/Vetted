@@ -11,6 +11,8 @@ export interface CreateWorkerRunnerRegistryOptions {
   harnessDir: string;
   nodeCrudDepsImage: string;
   nodeCrudHarnessImage: string;
+  /** Explicit allowlist mapping logical Go testSuite names to official test directories. */
+  goTestSuites?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -33,6 +35,7 @@ export function createWorkerRunnerRegistry(
   registry.register(
     createGoApiRunner({
       sandbox: options.sandbox,
+      testFilesDirBySuite: options.goTestSuites ?? {},
     }),
   );
   return registry;

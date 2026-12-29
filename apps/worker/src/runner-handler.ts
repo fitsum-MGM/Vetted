@@ -222,6 +222,18 @@ function extractRawScoringConfig(challengeConfig: unknown): unknown {
   return (challengeConfig as Record<string, unknown>).scoring;
 }
 
+function extractRawTestSuite(challengeConfig: unknown): string | undefined {
+  if (
+    typeof challengeConfig !== 'object' ||
+    challengeConfig === null ||
+    Array.isArray(challengeConfig)
+  ) {
+    return undefined;
+  }
+  const raw = (challengeConfig as Record<string, unknown>).testSuite;
+  return typeof raw === 'string' && raw.length > 0 ? raw : undefined;
+}
+
 function shouldRetryFlaky(result: RunnerResult): boolean {
   if (result.report === null || !classifyRunnerResult(result).scorable) {
     return false;
@@ -376,8 +388,11 @@ export function createRunnerHandler(deps: CreateRunnerHandlerDeps): SubmissionHa
         throw new TransientHandlerError('Submission download failed');
       }
 
+      const testSuite = extractRawTestSuite(submission.challenge.config);
+
       const firstResult = await runner.run({
         workspaceDir: extracted.workspaceDir,
+        ...(testSuite !== undefined ? { testSuite } : {}),
         signal,
         logger: deps.logger,
       });
@@ -395,6 +410,7 @@ export function createRunnerHandler(deps: CreateRunnerHandlerDeps): SubmissionHa
       if (shouldRetryFlaky(firstResult)) {
         const secondResult = await runner.run({
           workspaceDir: extracted.workspaceDir,
+          ...(testSuite !== undefined ? { testSuite } : {}),
           signal,
           logger: deps.logger,
         });

@@ -170,4 +170,14 @@ describe('classifyRunnerResult', () => {
       ),
     ).toEqual({ scorable: false, reason: 'out_of_memory' });
   });
+
+  it('treats no_tests as unscorable with reason no_tests even with a non-null report', () => {
+    expect(
+      classifyRunnerResult(
+        makeRunnerResult({
+          findings: [{ code: 'no_tests', level: 'error' }],
+        }),
+      ),
+    ).toEqual({ scorable: false, reason: 'no_tests' });
+  });
 });

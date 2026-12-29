@@ -2,6 +2,37 @@
 
 The `go-api` runner evaluates stdlib-only Go HTTP API submissions using official `*_test.go` test suites executed inside `golang:1.23-alpine`.
 
+## Registering a `go-api` Challenge (`testSuite`)
+
+The worker maps logical `testSuite` names to official test directories (never repository names and never filesystem paths built from challenge config). When registering a `go-api` challenge row in `challenges`, set `config.testSuite` to a known suite name alongside any other challenge settings (`scoring`, `feedback`, `similarityThreshold`):
+
+```json
+{
+  "testSuite": "go-tasks-api",
+  "scoring": {
+    "version": 1,
+    "weights": {
+      "functional": 50,
+      "quality": 20,
+      "checklist": 15,
+      "hygiene": 10,
+      "documentation": 5
+    },
+    "levelPoints": { "required": 2, "recommended": 1 },
+    "penalties": {
+      "committedNodeModules": 30,
+      "extraDependencyEach": 15,
+      "extraDependencyMax": 45
+    }
+  }
+}
+```
+
+- **Currently registered suite:** `go-tasks-api` -> `fixtures/challenges/go-tasks-api/official-tests` (configured in `apps/worker/src/index.ts` and passed to `createWorkerRunnerRegistry` via `goTestSuites`).
+- **Missing or unknown suite, or zero reported tests:** If `config.testSuite` is omitted or not in the worker's allowlist, or if `go test` finishes with zero reported tests and no compile failure, the run is marked unscorable with finding `no_tests` (`failure_reason = 'unscorable_no_tests'`) and never receives a score of zero. No fallback to another suite occurs.
+- **Seed behavior:** Running `runSeed(client, { includeGoTasksApi: true })` (or `SEED_GO_TASKS_API=1`) sets `testSuite: "go-tasks-api"` on both new and existing `example-org/go-tasks-api` rows without overwriting other keys in `config`.
+- **Worker Docker image note:** `apps/worker/Dockerfile` does **not** support `WORKER_HANDLER=runner` mode yet—it does not bundle `fixtures/challenges/go-tasks-api/official-tests` or `challenges/node-crud/harness`. Run `WORKER_HANDLER=runner` directly from a repo checkout on a dedicated worker host.
+
 ## Official Test Staging
 
 Before invoking `go test`, `runTests()` copies the submission workspace into a fresh sibling directory (`.go-test-stage-*`) inside the sandbox root:

@@ -775,4 +775,80 @@ describe('createRunnerHandler', () => {
       expect(calls).toBe(1);
     });
   });
+
+  it('passes challenge config.testSuite to runner.run and treats no_tests as unscorable with no result row', async () => {
+    const challenge = await db.challenge.create({
+      data: {
+        name: 'Go Tasks API',
+        repo: `org/go-api-${randomUUID().slice(0, 8)}`,
+        runnerType: 'go-api',
+        config: {
+          testSuite: 'go-tasks-api',
+          scoring: {
+            version: 1,
+            weights: {
+              functional: 50,
+              quality: 20,
+              checklist: 15,
+              hygiene: 10,
+              documentation: 5,
+            },
+            levelPoints: { required: 2, recommended: 1 },
+            penalties: {
+              committedNodeModules: 30,
+              extraDependencyEach: 15,
+              extraDependencyMax: 45,
+            },
+          },
+        },
+      },
+    });
+    const candidate = await db.candidate.create({
+      data: { githubUsername: `cand-${randomUUID().slice(0, 8)}` },
+    });
+    const sub = await db.submission.create({
+      data: {
+        challengeId: challenge.id,
+        candidateId: candidate.id,
+        prNumber: 7,
+        commitSha: 'c'.repeat(40),
+        status: 'queued',
+      },
+    });
+
+    const { logger } = makeCapturingLogger();
+    const seenTestSuites: Array<string | undefined> = [];
+    const registry = createRunnerRegistry();
+    registry.register({
+      id: 'go-api',
+      run: (input) => {
+        seenTestSuites.push(input.testSuite);
+        return Promise.resolve({
+          outcome: 'completed',
+          report: null,
+          findings: [{ code: 'no_tests', level: 'error' }],
+        });
+      },
+    });
+
+    const handler = createRunnerHandler({
+      db,
+      registry,
+      github: makeFakeGithub(),
+      sandboxRoot,
+      logger,
+      fetchAndExtractSubmission: makeOkFetcher(),
+    });
+
+    await processSubmission({ db, handler, logger }, { submissionId: sub.id });
+
+    expect(seenTestSuites).toEqual(['go-tasks-api']);
+    const updatedSub = await db.submission.findUniqueOrThrow({ where: { id: sub.id } });
+    expect(updatedSub.status).toBe('error');
+
+    const run = await db.gradingRun.findFirstOrThrow({ where: { submissionId: sub.id } });
+    expect(run.failureReason).toBe('unscorable_no_tests');
+    const result = await db.result.findUnique({ where: { runId: run.id } });
+    expect(result).toBeNull();
+  });
 });

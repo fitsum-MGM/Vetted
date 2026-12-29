@@ -21,6 +21,7 @@ export const FAILURE_REASONS = [
   'unscorable_output_truncated',
   'unscorable_too_many_tests',
   'unscorable_out_of_memory',
+  'unscorable_no_tests',
   'unscorable_no_report',
   'unknown_error',
 ] as const;
@@ -166,6 +167,13 @@ export const FAILURE_REASON_DESCRIPTIONS: Readonly<Record<FailureReason, Failure
     reason: 'unscorable_out_of_memory',
     label: 'Out of Memory',
     description: 'Building or running tests exceeded the sandbox memory limit.',
+    isInfrastructureError: true,
+  },
+  unscorable_no_tests: {
+    reason: 'unscorable_no_tests',
+    label: 'No Tests Executed',
+    description:
+      'No official test suite was configured for this challenge or zero tests were reported.',
     isInfrastructureError: true,
   },
   unscorable_no_report: {

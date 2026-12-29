@@ -251,6 +251,12 @@ describe('GoApiRunner', () => {
     const runner = createGoApiRunner({
       sandbox,
       imageExists: () => Promise.resolve(true),
+      testFiles: [
+        {
+          relativePath: 'official_test.go',
+          content: 'package main\nimport "testing"\nfunc TestHealth(t *testing.T) {}\n',
+        },
+      ],
     });
 
     const result = await runner.run({ workspaceDir: dir });
@@ -267,6 +273,12 @@ describe('GoApiRunner', () => {
     const runner = createGoApiRunner({
       sandbox,
       imageExists: () => Promise.resolve(true),
+      testFiles: [
+        {
+          relativePath: 'official_test.go',
+          content: 'package main\nimport "testing"\nfunc TestHealth(t *testing.T) {}\n',
+        },
+      ],
     });
 
     const result = await runner.run({ workspaceDir: dir });
@@ -441,7 +453,16 @@ describe('Go report completeness and stable package-aware test ids', () => {
         ? makeSandboxResult({ exitCode: 0 })
         : makeSandboxResult({ exitCode: 0, stdout }),
     );
-    const runner = createGoApiRunner({ sandbox, imageExists: () => Promise.resolve(true) });
+    const runner = createGoApiRunner({
+      sandbox,
+      imageExists: () => Promise.resolve(true),
+      testFiles: [
+        {
+          relativePath: 'official_test.go',
+          content: 'package main\nimport "testing"\nfunc TestHealth(t *testing.T) {}\n',
+        },
+      ],
+    });
     const res = await runner.run({ workspaceDir: dir });
 
     expect(res).toEqual({
@@ -460,7 +481,16 @@ describe('Go report completeness and stable package-aware test ids', () => {
         ? makeSandboxResult({ exitCode: 0 })
         : makeSandboxResult({ exitCode: 0, stdout, outputTruncated: true }),
     );
-    const runner = createGoApiRunner({ sandbox, imageExists: () => Promise.resolve(true) });
+    const runner = createGoApiRunner({
+      sandbox,
+      imageExists: () => Promise.resolve(true),
+      testFiles: [
+        {
+          relativePath: 'official_test.go',
+          content: 'package main\nimport "testing"\nfunc TestHealth(t *testing.T) {}\n',
+        },
+      ],
+    });
     const testRes = await runner.runTests({ workspaceDir: dir });
     expect(testRes.ok).toBe(false);
 
@@ -556,7 +586,16 @@ describe('Go report completeness and stable package-aware test ids', () => {
           }),
     );
 
-    const runner = createGoApiRunner({ sandbox, imageExists: () => Promise.resolve(true) });
+    const runner = createGoApiRunner({
+      sandbox,
+      imageExists: () => Promise.resolve(true),
+      testFiles: [
+        {
+          relativePath: 'official_test.go',
+          content: 'package main\nimport "testing"\nfunc TestHealth(t *testing.T) {}\n',
+        },
+      ],
+    });
     const res = await runner.run({ workspaceDir: dir });
 
     expect(res).toEqual({
@@ -572,7 +611,16 @@ describe('Go report completeness and stable package-aware test ids', () => {
     const { sandbox } = makeMockSandbox(() =>
       makeSandboxResult({ exitCode: 137, oomKilled: true }),
     );
-    const runner = createGoApiRunner({ sandbox, imageExists: () => Promise.resolve(true) });
+    const runner = createGoApiRunner({
+      sandbox,
+      imageExists: () => Promise.resolve(true),
+      testFiles: [
+        {
+          relativePath: 'official_test.go',
+          content: 'package main\nimport "testing"\nfunc TestHealth(t *testing.T) {}\n',
+        },
+      ],
+    });
     const res = await runner.run({ workspaceDir: dir });
 
     expect(res).toEqual({
@@ -595,7 +643,16 @@ describe('Go report completeness and stable package-aware test ids', () => {
         ? makeSandboxResult({ exitCode: 0 })
         : makeSandboxResult({ exitCode: 1, oomKilled: false, stdout }),
     );
-    const runner = createGoApiRunner({ sandbox, imageExists: () => Promise.resolve(true) });
+    const runner = createGoApiRunner({
+      sandbox,
+      imageExists: () => Promise.resolve(true),
+      testFiles: [
+        {
+          relativePath: 'official_test.go',
+          content: 'package main\nimport "testing"\nfunc TestHealth(t *testing.T) {}\n',
+        },
+      ],
+    });
     const res = await runner.run({ workspaceDir: dir });
 
     expect(res.outcome).toBe('completed');
@@ -625,7 +682,16 @@ describe('Go report completeness and stable package-aware test ids', () => {
       return makeSandboxResult({ exitCode: 0 });
     });
 
-    const runner = createGoApiRunner({ sandbox, imageExists: () => Promise.resolve(true) });
+    const runner = createGoApiRunner({
+      sandbox,
+      imageExists: () => Promise.resolve(true),
+      testFiles: [
+        {
+          relativePath: 'official_test.go',
+          content: 'package main\nimport "testing"\nfunc TestHealth(t *testing.T) {}\n',
+        },
+      ],
+    });
     await runner.runTests({ workspaceDir: dir });
     const analysis = await runner.analyze({ workspaceDir: dir });
 
@@ -805,5 +871,70 @@ describe('Go official test isolation and staging cleanup', () => {
       expect(stagedDirSeen).not.toBe(dir);
       expect(existsSync(stagedDirSeen)).toBe(false);
     }
+  });
+
+  it('returns no_tests and never falls back when testSuite is missing, unknown, or invalid', async () => {
+    const dir = await makeTempWorkspace();
+    const suiteDir = await makeTempWorkspace();
+    await writeFile(join(dir, 'go.mod'), 'module example.com/api\n\ngo 1.23\n');
+    await writeFile(join(dir, 'main.go'), 'package main\nfunc main() {}\n');
+    await writeFile(
+      join(suiteDir, 'official_test.go'),
+      'package main\nimport "testing"\nfunc TestOfficial(t *testing.T) {}\n',
+    );
+
+    const { sandbox, calls } = makeMockSandbox(() => makeSandboxResult({ exitCode: 0 }));
+    const runner = createGoApiRunner({
+      sandbox,
+      imageExists: () => Promise.resolve(true),
+      testFilesDir: suiteDir,
+      testFilesDirBySuite: {
+        'go-tasks-api': suiteDir,
+      },
+    });
+
+    for (const suite of [undefined, 'other-suite', '../go-tasks-api', '__proto__', 'toString']) {
+      const res = await runner.run({ workspaceDir: dir, testSuite: suite });
+      expect(res).toEqual({
+        outcome: 'completed',
+        report: null,
+        findings: [{ code: 'no_tests', level: 'error' }],
+      });
+    }
+    expect(calls).toHaveLength(0);
+  });
+
+  it('returns no_tests when go test reports zero tests without a compile failure', async () => {
+    const dir = await makeTempWorkspace();
+    await writeFile(join(dir, 'go.mod'), 'module example.com/api\n\ngo 1.23\n');
+    await writeFile(join(dir, 'main.go'), 'package main\nfunc main() {}\n');
+
+    const { sandbox } = makeMockSandbox((input) => {
+      if (input.command[0] === 'go' && input.command[1] === 'test') {
+        return makeSandboxResult({
+          exitCode: 0,
+          stdout: '{"Action":"skip","Package":"example.com/api","Elapsed":0}\n',
+        });
+      }
+      return makeSandboxResult({ exitCode: 0 });
+    });
+
+    const runner = createGoApiRunner({
+      sandbox,
+      imageExists: () => Promise.resolve(true),
+      testFiles: [
+        {
+          relativePath: 'official_test.go',
+          content: 'package main\nimport "testing"\nfunc TestEmpty(t *testing.T) {}\n',
+        },
+      ],
+    });
+
+    const res = await runner.run({ workspaceDir: dir });
+    expect(res).toEqual({
+      outcome: 'completed',
+      report: null,
+      findings: [{ code: 'no_tests', level: 'error' }],
+    });
   });
 });

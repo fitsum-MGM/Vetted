@@ -8,6 +8,7 @@ export const UNSCORABLE_REASONS = [
   'output_truncated',
   'too_many_tests',
   'out_of_memory',
+  'no_tests',
   'no_report',
 ] as const;
 
@@ -51,6 +52,10 @@ export function classifyRunnerResult(result: RunnerResult): RunnerClassification
 
   if (hasFindingCode(result.findings, 'out_of_memory')) {
     return { scorable: false, reason: 'out_of_memory' };
+  }
+
+  if (hasFindingCode(result.findings, 'no_tests')) {
+    return { scorable: false, reason: 'no_tests' };
   }
 
   if (result.report !== null || hasFindingCode(result.findings, 'missing_entry')) {

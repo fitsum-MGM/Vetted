@@ -55,11 +55,15 @@ export interface InjectedTestFile {
   content: string;
 }
 
+const TEST_SUITE_NAME_REGEX = /^[a-z0-9-]{1,64}$/;
+
 export interface CreateGoApiRunnerOptions {
   sandbox: SandboxRunner;
   baseImage?: string;
   testFilesDir?: string;
   testFiles?: readonly InjectedTestFile[];
+  /** Explicit allowlist mapping logical testSuite names to official test directories. */
+  testFilesDirBySuite?: Readonly<Record<string, string>>;
   limits?: SandboxLimits;
   installLimits?: SandboxLimits;
   analyzeLimits?: SandboxLimits;
@@ -238,6 +242,36 @@ function injectOfficialTestFiles(
   }
 }
 
+function resolveTestFilesForRun(
+  options: CreateGoApiRunnerOptions,
+  testSuite: string | undefined,
+): InjectedTestFile[] {
+  if (options.testFilesDirBySuite !== undefined) {
+    // Only accept explicitly mapped suite names; never build a path from config or fall back.
+    if (
+      typeof testSuite !== 'string' ||
+      !TEST_SUITE_NAME_REGEX.test(testSuite) ||
+      !Object.hasOwn(options.testFilesDirBySuite, testSuite)
+    ) {
+      return [];
+    }
+    const suiteDir = options.testFilesDirBySuite[testSuite];
+    if (typeof suiteDir !== 'string' || suiteDir.length === 0) {
+      return [];
+    }
+    return collectTestFilesFromDir(suiteDir);
+  }
+
+  const filesToInject: InjectedTestFile[] = [];
+  if (options.testFilesDir) {
+    filesToInject.push(...collectTestFilesFromDir(options.testFilesDir));
+  }
+  if (options.testFiles) {
+    filesToInject.push(...options.testFiles);
+  }
+  return filesToInject;
+}
+
 /**
  * Create the ChallengeRunner for the Go API challenge (`go-api`).
  */
@@ -306,12 +340,22 @@ export function createGoApiRunner(options: CreateGoApiRunnerOptions): GoApiRunne
   }
 
   async function runTests(ctx: RunContext): Promise<GoTestRunResult> {
-    const filesToInject: InjectedTestFile[] = [];
-    if (options.testFilesDir) {
-      filesToInject.push(...collectTestFilesFromDir(options.testFilesDir));
-    }
-    if (options.testFiles) {
-      filesToInject.push(...options.testFiles);
+    const filesToInject = resolveTestFilesForRun(options, ctx.testSuite);
+    if (filesToInject.length === 0) {
+      return {
+        ok: false,
+        compileFailed: false,
+        timedOut: false,
+        oomKilled: false,
+        outputTruncated: false,
+        testsPassed: 0,
+        testsTotal: 0,
+        testsFailed: 0,
+        testsSkipped: 0,
+        failingTests: [],
+        rawLogs: 'No official test files configured for this challenge',
+        tests: [],
+      };
     }
 
     const stagingDir = stageCleanWorkspaceForTests(ctx.workspaceDir);
@@ -384,6 +428,19 @@ export function createGoApiRunner(options: CreateGoApiRunnerOptions): GoApiRunne
         report: null,
         findings: [],
         errorCode: 'image_missing',
+      };
+    }
+
+    const officialTests = resolveTestFilesForRun(options, input.testSuite);
+    if (officialTests.length === 0) {
+      input.logger?.warn(
+        { runner: 'go-api', reason: 'no_tests' },
+        'Go API run skipped: missing or unknown official test suite',
+      );
+      return {
+        outcome: 'completed',
+        report: null,
+        findings: [{ code: 'no_tests', level: 'error' }],
       };
     }
 
@@ -498,6 +555,18 @@ export function createGoApiRunner(options: CreateGoApiRunnerOptions): GoApiRunne
         outcome: 'completed',
         report: null,
         findings: [{ code: 'too_many_tests', level: 'error' }],
+      };
+    }
+
+    if (!testResult.compileFailed && testResult.testsTotal === 0) {
+      input.logger?.warn(
+        { runner: 'go-api', phase: 'runTests', reason: 'no_tests' },
+        'Go test run reported zero tests without a compile failure',
+      );
+      return {
+        outcome: 'completed',
+        report: null,
+        findings: [{ code: 'no_tests', level: 'error' }],
       };
     }
 

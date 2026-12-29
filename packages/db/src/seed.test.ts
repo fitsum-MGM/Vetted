@@ -49,6 +49,48 @@ describe('runSeed', () => {
     expect(summary).toEqual({ challenges: 2, users: 1 });
     const challenges = await db.challenge.findMany({ orderBy: { repo: 'asc' } });
     expect(challenges.map((c) => c.runnerType)).toEqual(['go-api', 'node-crud']);
+    expect((challenges[0].config as Record<string, unknown>).testSuite).toBe('go-tasks-api');
+  });
+
+  it('sets testSuite on an existing go-tasks-api row without overwriting other config', async () => {
+    await db.challenge.create({
+      data: {
+        name: 'Go Tasks API Challenge',
+        repo: 'example-org/go-tasks-api',
+        runnerType: 'go-api',
+        config: {
+          similarityThreshold: 0.9,
+          feedback: { mode: 'detailed' },
+          scoring: {
+            version: 1,
+            weights: {
+              functional: 60,
+              quality: 10,
+              checklist: 15,
+              hygiene: 10,
+              documentation: 5,
+            },
+            levelPoints: { required: 3, recommended: 1 },
+            penalties: {
+              committedNodeModules: 20,
+              extraDependencyEach: 10,
+              extraDependencyMax: 30,
+            },
+          },
+        },
+      },
+    });
+
+    await runSeed(db, { includeGoTasksApi: true });
+
+    const updated = await db.challenge.findUniqueOrThrow({
+      where: { repo: 'example-org/go-tasks-api' },
+    });
+    const config = updated.config as Record<string, unknown>;
+    expect(config.testSuite).toBe('go-tasks-api');
+    expect(config.similarityThreshold).toBe(0.9);
+    expect(config.feedback).toEqual({ mode: 'detailed' });
+    expect((config.scoring as { weights: { functional: number } }).weights.functional).toBe(60);
   });
 
   it('is idempotent when run twice and preserves row ids', async () => {

@@ -114,6 +114,12 @@ describe('ScoringConfigSchema', () => {
     });
     expect(topLevel.success).toBe(false);
 
+    const testSuiteInsideScoring = ScoringConfigSchema.safeParse({
+      ...DEFAULT_SCORING_CONFIG,
+      testSuite: 'go-tasks-api',
+    });
+    expect(testSuiteInsideScoring.success).toBe(false);
+
     const nestedWeights = ScoringConfigSchema.safeParse({
       ...DEFAULT_SCORING_CONFIG,
       weights: {
