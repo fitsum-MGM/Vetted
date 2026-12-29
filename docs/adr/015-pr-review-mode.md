@@ -1,6 +1,6 @@
 # ADR-015: PR Review Mode for Open-Source Repositories
 
-Status: Proposed (Planned — not built)  
+Status: Accepted (not built)  
 Date: 2026-12-29
 
 ## Status Notice
@@ -97,6 +97,7 @@ Supporting general open-source pull request review changes the trust model and p
 - **Consequences:**
   - Consistent with Vetted's advisory philosophy (ADR-006) and non-`failure` status approach (ADR-013).
   - Requires GitHub Check Runs (`checks: write`) if emitting GitHub's native `neutral` conclusion, since Commit Statuses (`statuses: write`) support only `pending`, `success`, `failure`, and `error` (ADR-013).
+  - **GitHub branch-protection caveat:** A `neutral` GitHub Check Run conclusion **still satisfies a required status check** in GitHub branch protection rules. Maintainers must not mark Vetted's check as a required merge gate expecting `neutral` to block merges.
   - All GitHub output must keep template-based, validated formatting so attacker-controlled PR text, filenames, or test logs cannot inject mentions, links, HTML, or misleading instructions.
 
 ### 8. Importing results from GitHub Actions is a possible later mode
