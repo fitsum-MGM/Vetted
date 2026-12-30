@@ -39,35 +39,35 @@ To keep evaluation summaries compact while supporting up to `2,000` tests per at
 
 Top-level summary record for one PR review evaluation of `(projectId, prNumber, baseSha, headSha)`. Stored without inline `tests[]` or `comparisons[]`.
 
-| Field                       | Type                               | Req | Allowed Values / Format                                                      | Notes                                                                           |
-| --------------------------- | ---------------------------------- | --- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `schemaVersion`             | `integer`                          | Yes | `1`                                                                          | Contract version for PR review evaluations.                                     |
-| `id`                        | `string`                           | Yes | UUID v4                                                                      | Unique evaluation identifier.                                                   |
-| `projectId`                 | `string`                           | Yes | UUID v4                                                                      | References the PR review project (not `challenges.id`).                         |
-| `prNumber`                  | `integer`                          | Yes | `1..1_000_000_000`                                                           | GitHub pull request number.                                                     |
-| `baseSha`                   | `string`                           | Yes | `^[0-9a-f]{40}$`                                                             | Pinned base commit SHA.                                                         |
-| `headSha`                   | `string`                           | Yes | `^[0-9a-f]{40}$`                                                             | Pinned PR head commit SHA.                                                      |
-| `source`                    | `enum`                             | Yes | `'sandbox' \| 'github_actions'`                                              | Execution origin (`github_actions` reserved for future mode).                   |
-| `externalRunId`             | `string \| null`                   | No  | `^[A-Za-z0-9._-]{1,128}$` or `null`                                          | Optional workflow run ID for future `github_actions` imports.                   |
-| `provenance`                | `enum`                             | Yes | `'reported_by_pr_run'`                                                       | Always marks PR-executed results as unverified.                                 |
-| `configSource`              | `ConfigSource`                     | Yes | `{ ref: 'base', sha, path, sha256 }`                                         | Proves config/commands came from the base branch.                               |
-| `status`                    | `enum`                             | Yes | `'completed' \| 'incomplete' \| 'infrastructure_error'`                      | Derived deterministically (see Section 2.4).                                    |
-| `incompleteReason`          | `enum \| null`                     | No  | See Section 3.1                                                              | Required when `status === 'incomplete'`; `null` otherwise.                      |
-| `unconfirmedChange`         | `boolean`                          | Yes | `true \| false`                                                              | `true` if a required confirmation retry could not run within the 2-attempt cap. |
-| `testFilesChanged`          | `boolean`                          | Yes | `true \| false`                                                              | Whether the PR diff touched test files or test configs.                         |
-| `changedTestFiles`          | `string[]`                         | Yes | `0..100` sorted safe repo-relative paths (`<= 256` escaped JSON bytes each)  | Shortened if more than `100`; does **not** make evaluation `incomplete`.        |
-| `changedTestFilesTotal`     | `integer`                          | Yes | `>= changedTestFiles.length`                                                 | True count of changed test files before shortening.                             |
-| `changedTestFilesTruncated` | `boolean`                          | Yes | `changedTestFilesTotal > changedTestFiles.length`                            | Explicit flag when `changedTestFiles` is shortened.                             |
-| `baseAttempts`              | `AttemptSummary[]`                 | Yes | `0..2` items (`0` only if aborted before launch on `infrastructure_error`)   | Summaries for `baseSha` attempts (tests stored separately).                     |
-| `headAttempts`              | `AttemptSummary[]`                 | Yes | `0..2` items (`0` only if aborted before launch on `infrastructure_error`)   | Summaries for `headSha` attempts (tests stored separately).                     |
-| `comparisonsRef`            | `ArtifactRef \| null`              | Yes | Reference to stored `ComparisonList` (or `null` if no tests were compared)   | Stored apart from `EvaluationSummary`; capped at `4 MiB`.                       |
-| `comparisonsCount`          | `integer`                          | Yes | `0..4000`                                                                    | Number of distinct tests in `ComparisonList`.                                   |
-| `findings`                  | `Finding[]`                        | Yes | `0..200` items (aggregated one per `ruleId` for `test.*` and `diff.*` rules) | Evidence-backed findings (no overall score).                                    |
-| `findingsLimitExceeded`     | `boolean`                          | Yes | `true \| false`                                                              | If `true`, `status` must be `'incomplete'` (`findings_limit_exceeded`).         |
-| `summaryCounts`             | `Record<ComparisonClass, integer>` | Yes | Non-negative ints for all 9 classes                                          | Must sum to `comparisonsCount` and match `ComparisonList`.                      |
-| `totalDurationMs`           | `integer`                          | Yes | `0..1_500_000`                                                               | End-to-end wall-clock duration (`25` min max; see Section 3.1).                 |
-| `createdAt`                 | `string`                           | Yes | ISO-8601 UTC (`Z`)                                                           | Evaluation creation timestamp.                                                  |
-| `completedAt`               | `string \| null`                   | No  | ISO-8601 UTC (`Z`) or `null`                                                 | Completion timestamp.                                                           |
+| Field                       | Type                               | Req | Allowed Values / Format                                                      | Notes                                                                                       |
+| --------------------------- | ---------------------------------- | --- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `schemaVersion`             | `integer`                          | Yes | `1`                                                                          | Contract version for PR review evaluations.                                                 |
+| `id`                        | `string`                           | Yes | UUID v4                                                                      | Unique evaluation identifier.                                                               |
+| `projectId`                 | `string`                           | Yes | UUID v4                                                                      | References the PR review project (not `challenges.id`).                                     |
+| `prNumber`                  | `integer`                          | Yes | `1..1_000_000_000`                                                           | GitHub pull request number.                                                                 |
+| `baseSha`                   | `string`                           | Yes | `^[0-9a-f]{40}$`                                                             | Pinned base commit SHA.                                                                     |
+| `headSha`                   | `string`                           | Yes | `^[0-9a-f]{40}$`                                                             | Pinned PR head commit SHA.                                                                  |
+| `source`                    | `enum`                             | Yes | `'sandbox' \| 'github_actions'`                                              | Execution origin (`github_actions` reserved for future mode).                               |
+| `externalRunId`             | `string \| null`                   | No  | `^[A-Za-z0-9._-]{1,128}$` or `null`                                          | Optional workflow run ID for future `github_actions` imports.                               |
+| `provenance`                | `enum`                             | Yes | `'reported_by_pr_run'`                                                       | Always marks PR-executed results as unverified.                                             |
+| `configSource`              | `ConfigSource`                     | Yes | `{ ref: 'base', sha, path, sha256 }`                                         | Proves config/commands came from the base branch.                                           |
+| `status`                    | `enum`                             | Yes | `'completed' \| 'incomplete' \| 'infrastructure_error'`                      | Derived deterministically (see Section 2.4).                                                |
+| `incompleteReason`          | `enum \| null`                     | No  | See Section 3.1                                                              | Required when `status === 'incomplete'`; `null` otherwise.                                  |
+| `unconfirmedChange`         | `boolean`                          | Yes | `true \| false`                                                              | `true` if a required confirmation retry could not run within the 2-attempt cap.             |
+| `testFilesChanged`          | `boolean`                          | Yes | `true \| false`                                                              | Whether the PR diff touched test files or test configs.                                     |
+| `changedTestFiles`          | `string[]`                         | Yes | `0..100` sorted safe repo-relative paths (`<= 256` escaped JSON bytes each)  | Shortened if more than `100`; does **not** make evaluation `incomplete`.                    |
+| `changedTestFilesTotal`     | `integer`                          | Yes | `>= changedTestFiles.length`                                                 | True count of changed test files before shortening.                                         |
+| `changedTestFilesTruncated` | `boolean`                          | Yes | `changedTestFilesTotal > changedTestFiles.length`                            | Explicit flag when `changedTestFiles` is shortened.                                         |
+| `baseAttempts`              | `AttemptSummary[]`                 | Yes | `0..2` items (`0` only if aborted before launch on `infrastructure_error`)   | Summaries for `baseSha` attempts (tests stored separately).                                 |
+| `headAttempts`              | `AttemptSummary[]`                 | Yes | `0..2` items (`0` only if aborted before launch on `infrastructure_error`)   | Summaries for `headSha` attempts (tests stored separately).                                 |
+| `comparisonsRef`            | `ArtifactRef \| null`              | Yes | Reference to stored `ComparisonList` (or `null` if no tests were compared)   | Stored apart from `EvaluationSummary`; capped at `4 MiB`.                                   |
+| `comparisonsCount`          | `integer`                          | Yes | `0..4000`                                                                    | Number of distinct tests in `ComparisonList`.                                               |
+| `findings`                  | `Finding[]`                        | Yes | `0..200` items (aggregated one per `ruleId` for `test.*` and `diff.*` rules) | Evidence-backed findings (no overall score).                                                |
+| `findingsLimitExceeded`     | `boolean`                          | Yes | `true \| false`                                                              | If `true`, `status` must not be `'completed'` (`'incomplete'` or `'infrastructure_error'`). |
+| `summaryCounts`             | `Record<ComparisonClass, integer>` | Yes | Non-negative ints for all 9 classes                                          | Must sum to `comparisonsCount` and match `ComparisonList`.                                  |
+| `totalDurationMs`           | `integer`                          | Yes | `0..1_500_000`                                                               | End-to-end wall-clock duration (`25` min max; see Section 3.1).                             |
+| `createdAt`                 | `string`                           | Yes | ISO-8601 UTC (`Z`)                                                           | Evaluation creation timestamp.                                                              |
+| `completedAt`               | `string \| null`                   | No  | ISO-8601 UTC (`Z`) or `null`                                                 | Completion timestamp.                                                                       |
 
 `ConfigSource`:
 
@@ -80,12 +80,12 @@ Top-level summary record for one PR review evaluation of `(projectId, prNumber, 
 
 `ArtifactRef`:
 
-| Field    | Type      | Req | Allowed Values / Format                    |
-| -------- | --------- | --- | ------------------------------------------ |
-| `kind`   | `enum`    | Yes | `'attempt_tests' \| 'comparison_list'`     |
-| `id`     | `string`  | Yes | UUID v4                                    |
-| `sha256` | `string`  | Yes | `^[0-9a-f]{64}$`                           |
-| `bytes`  | `integer` | Yes | UTF-8 JSON byte length within artifact cap |
+| Field    | Type      | Req | Allowed Values / Format                                      |
+| -------- | --------- | --- | ------------------------------------------------------------ |
+| `kind`   | `enum`    | Yes | `'attempt_tests' \| 'comparison_list' \| 'attempt_log_tail'` |
+| `id`     | `string`  | Yes | UUID v4                                                      |
+| `sha256` | `string`  | Yes | `^[0-9a-f]{64}$`                                             |
+| `bytes`  | `integer` | Yes | UTF-8 byte length within artifact cap                        |
 
 ### 1.2 `AttemptSummary` and `AttemptTests`
 
@@ -93,28 +93,29 @@ One execution of a single target (`base` or `head`) for one base-config command.
 
 `AttemptSummary`:
 
-| Field                 | Type                  | Req | Allowed Values / Format                                                                                                                           | Notes                                                                                 |
-| --------------------- | --------------------- | --- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `id`                  | `string`              | Yes | UUID v4                                                                                                                                           | Unique attempt identifier.                                                            |
-| `target`              | `enum`                | Yes | `'base' \| 'head'`                                                                                                                                | Which commit was executed.                                                            |
-| `commitSha`           | `string`              | Yes | `^[0-9a-f]{40}$`                                                                                                                                  | Must match `baseSha` or `headSha`.                                                    |
-| `attemptNumber`       | `integer`             | Yes | `1 \| 2`                                                                                                                                          | Attempt index for this target (max 2 total, including `infra_error` retries).         |
-| `commandId`           | `string`              | Yes | `^[a-z0-9._-]{1,64}$`                                                                                                                             | Logical ID from base config, never a raw shell command.                               |
-| `runner`              | `enum`                | Yes | `'node-test' \| 'go-test' \| 'custom'`                                                                                                            | Test output parser used.                                                              |
-| `status`              | `enum`                | Yes | `'completed' \| 'install_failed' \| 'build_failed' \| 'unexplained_exit_failure' \| 'incomplete' \| 'timed_out' \| 'oom_killed' \| 'infra_error'` | See definitions below (partial-failure rule applies even when other tests failed).    |
-| `ignoredForReduction` | `boolean`             | Yes | `true \| false`                                                                                                                                   | `true` only for an `'infra_error'` attempt superseded by a `'completed'` retry.       |
-| `exitCode`            | `integer \| null`     | Yes | `-1..255` or `null`                                                                                                                               | Process exit code, or `null` if killed/not started.                                   |
-| `durationMs`          | `integer`             | Yes | `0..300_000`                                                                                                                                      | Wall-clock duration for this attempt.                                                 |
-| `outputBytes`         | `integer`             | Yes | `0..16_777_216`                                                                                                                                   | Combined stdout + stderr bytes read via streaming parser (`16 MiB` planned max).      |
-| `outputTruncated`     | `boolean`             | Yes | `true \| false`                                                                                                                                   | If `true`, `status` must be `'incomplete'`.                                           |
-| `testsLimitExceeded`  | `boolean`             | Yes | `true \| false`                                                                                                                                   | If `true`, `status` must be `'incomplete'`.                                           |
-| `duplicateTestIds`    | `boolean`             | Yes | `true \| false`                                                                                                                                   | `true` if any `testId` repeated; affects **only** those tests, not the whole attempt. |
-| `duplicateTestCount`  | `integer`             | Yes | `>= 0`                                                                                                                                            | Number of distinct `testId`s that appeared more than once in this attempt.            |
-| `testsCount`          | `integer`             | Yes | `0..2000`                                                                                                                                         | Number of `TestResult` records stored in `testsRef`.                                  |
-| `testsRef`            | `ArtifactRef \| null` | Yes | Reference to stored `AttemptTests` (or `null` when none stored)                                                                                   | Separate artifact; capped at `5 MiB`.                                                 |
-| `incompleteReason`    | `enum \| null`        | No  | See Section 3.1                                                                                                                                   | Required when `status === 'incomplete'`; `null` otherwise.                            |
-| `startedAt`           | `string`              | Yes | ISO-8601 UTC (`Z`)                                                                                                                                | Attempt start timestamp.                                                              |
-| `finishedAt`          | `string`              | Yes | ISO-8601 UTC (`Z`)                                                                                                                                | Attempt finish timestamp.                                                             |
+| Field                 | Type                  | Req | Allowed Values / Format                                                                                                                           | Notes                                                                                                                                         |
+| --------------------- | --------------------- | --- | ------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                  | `string`              | Yes | UUID v4                                                                                                                                           | Unique attempt identifier.                                                                                                                    |
+| `target`              | `enum`                | Yes | `'base' \| 'head'`                                                                                                                                | Which commit was executed.                                                                                                                    |
+| `commitSha`           | `string`              | Yes | `^[0-9a-f]{40}$`                                                                                                                                  | Must match `baseSha` or `headSha`.                                                                                                            |
+| `attemptNumber`       | `integer`             | Yes | `1 \| 2`                                                                                                                                          | Attempt index for this target (max 2 total, including `infra_error` retries).                                                                 |
+| `commandId`           | `string`              | Yes | `^[a-z0-9._-]{1,64}$`                                                                                                                             | Logical ID from base config, never a raw shell command.                                                                                       |
+| `runner`              | `enum`                | Yes | `'node-test' \| 'go-test' \| 'custom'`                                                                                                            | Test output parser used.                                                                                                                      |
+| `status`              | `enum`                | Yes | `'completed' \| 'install_failed' \| 'build_failed' \| 'unexplained_exit_failure' \| 'incomplete' \| 'timed_out' \| 'oom_killed' \| 'infra_error'` | See definitions below (partial-failure rule applies even when other tests failed).                                                            |
+| `ignoredForReduction` | `boolean`             | Yes | `true \| false`                                                                                                                                   | `true` only for an `'infra_error'` attempt superseded by a `'completed'` retry.                                                               |
+| `exitCode`            | `integer \| null`     | Yes | `-1..255` or `null`                                                                                                                               | Process exit code, or `null` if killed/not started.                                                                                           |
+| `durationMs`          | `integer`             | Yes | `0..300_000`                                                                                                                                      | Wall-clock duration for this attempt.                                                                                                         |
+| `outputBytes`         | `integer`             | Yes | `0..16_777_216`                                                                                                                                   | Combined stdout + stderr bytes read via streaming parser (`16 MiB` planned max).                                                              |
+| `outputTruncated`     | `boolean`             | Yes | `true \| false`                                                                                                                                   | If `true`, `status` must not be `'completed'` (keeps any higher-priority failure status such as `'oom_killed'`).                              |
+| `testsLimitExceeded`  | `boolean`             | Yes | `true \| false`                                                                                                                                   | If `true`, `status` must not be `'completed'` (keeps any higher-priority failure status such as `'build_failed'`).                            |
+| `duplicateTestIds`    | `boolean`             | Yes | `true \| false`                                                                                                                                   | `true` if any `testId` repeated; affects **only** those tests, not the whole attempt.                                                         |
+| `duplicateTestCount`  | `integer`             | Yes | `>= 0`                                                                                                                                            | Number of distinct `testId`s that appeared more than once in this attempt.                                                                    |
+| `testsCount`          | `integer`             | Yes | `0..2000`                                                                                                                                         | Number of `TestResult` records stored in `testsRef`.                                                                                          |
+| `testsRef`            | `ArtifactRef \| null` | Yes | Reference to stored `AttemptTests` (or `null` when none stored)                                                                                   | Separate artifact; capped at `5 MiB`.                                                                                                         |
+| `logTailRef`          | `ArtifactRef \| null` | Yes | Reference to stored redacted log tail (`kind: 'attempt_log_tail'`, or `null` when none stored)                                                    | Separate artifact; capped at `64 KiB`. Dashboard-only, **never** posted to GitHub; deleted with the evaluation. **Redaction is best effort.** |
+| `incompleteReason`    | `enum \| null`        | No  | See Section 3.1                                                                                                                                   | Required when `status === 'incomplete'`; `null` otherwise.                                                                                    |
+| `startedAt`           | `string`              | Yes | ISO-8601 UTC (`Z`)                                                                                                                                | Attempt start timestamp.                                                                                                                      |
+| `finishedAt`          | `string`              | Yes | ISO-8601 UTC (`Z`)                                                                                                                                | Attempt finish timestamp.                                                                                                                     |
 
 **Attempt failure status definitions (checked in priority order):**
 
@@ -304,6 +305,7 @@ All test IDs and aggregated finding IDs below are real SHA-256 outputs computed 
         "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
         "bytes": 620
       },
+      "logTailRef": null,
       "incompleteReason": null,
       "startedAt": "2026-12-29T10:00:00Z",
       "finishedAt": "2026-12-29T10:00:04Z"
@@ -331,6 +333,7 @@ All test IDs and aggregated finding IDs below are real SHA-256 outputs computed 
         "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
         "bytes": 620
       },
+      "logTailRef": null,
       "incompleteReason": null,
       "startedAt": "2026-12-29T10:00:10Z",
       "finishedAt": "2026-12-29T10:00:14Z"
@@ -360,6 +363,7 @@ All test IDs and aggregated finding IDs below are real SHA-256 outputs computed 
         "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
         "bytes": 685
       },
+      "logTailRef": null,
       "incompleteReason": null,
       "startedAt": "2026-12-29T10:00:05Z",
       "finishedAt": "2026-12-29T10:00:10Z"
@@ -387,6 +391,7 @@ All test IDs and aggregated finding IDs below are real SHA-256 outputs computed 
         "sha256": "4444444444444444444444444444444444444444444444444444444444444444",
         "bytes": 685
       },
+      "logTailRef": null,
       "incompleteReason": null,
       "startedAt": "2026-12-29T10:00:15Z",
       "finishedAt": "2026-12-29T10:00:19Z"
@@ -587,6 +592,7 @@ Referenced `AttemptTests` (head attempt 1) and `ComparisonList`:
         "sha256": "6666666666666666666666666666666666666666666666666666666666666666",
         "bytes": 330
       },
+      "logTailRef": null,
       "incompleteReason": null,
       "startedAt": "2026-12-29T10:10:00Z",
       "finishedAt": "2026-12-29T10:10:11Z"
@@ -616,6 +622,7 @@ Referenced `AttemptTests` (head attempt 1) and `ComparisonList`:
         "sha256": "7777777777777777777777777777777777777777777777777777777777777777",
         "bytes": 330
       },
+      "logTailRef": null,
       "incompleteReason": null,
       "startedAt": "2026-12-29T10:10:12Z",
       "finishedAt": "2026-12-29T10:10:23Z"
@@ -839,20 +846,21 @@ When `headConfirmedFail` is `false` and a side is non-clean:
 
 ### 3.1 Structural Limits (Exceeding -> `incomplete`)
 
-| Limit                                  | Value      | `incompleteReason`           | Reason                                                                                                        |
-| -------------------------------------- | ---------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Tests per attempt (`AttemptTests`)     | `2,000`    | `tests_limit_exceeded`       | Supports medium open-source suites (10× challenge mode's `200`) while bounding parsing and storage.           |
-| Distinct comparisons (`base ∪ head`)   | `4,000`    | `comparisons_limit_exceeded` | Covers the worst case where 2,000 base tests and 2,000 head tests are completely disjoint.                    |
-| Findings per evaluation                | `200`      | `findings_limit_exceeded`    | Aggregated `test.*` / `diff.*` findings use 1 slot per rule, so even 2,000 failures never overflow `200`.     |
-| Evidence pointers per finding          | `1..5`     | `invalid_report`             | Grounded findings without unbounded arrays; `totalCount` + `evidenceTruncated` preserve true counts.          |
-| Test `id` length                       | `64` chars | `invalid_report`             | Matches `^[a-z0-9-]{1,64}$` used in Vetted's feedback validator (`packages/feedback/src/render.ts`).          |
-| Raw combined stdout + stderr (PR mode) | `16 MiB`   | `output_limit_exceeded`      | Parsed **incrementally via streaming** to avoid buffering 16 MiB in worker RAM. _(Planned — see note below.)_ |
-| `EvaluationSummary` JSON size          | `2 MiB`    | `payload_limit_exceeded`     | Bounds PostgreSQL summary row (see exact JSON arithmetic below).                                              |
-| `AttemptTests` JSON size (each)        | `5 MiB`    | `payload_limit_exceeded`     | Fits `2,000` worst-case escaped `TestResult` records (see exact JSON arithmetic below).                       |
-| `ComparisonList` JSON size             | `4 MiB`    | `payload_limit_exceeded`     | Fits `4,000` worst-case escaped `TestComparison` records (see exact JSON arithmetic below).                   |
-| Attempts per side (`base`/`head`)      | `2` total  | _(not incomplete)_           | Includes `infra_error` and confirmation retries (`4` runs max). Sets `unconfirmedChange: true` if capped.     |
-| Wall-clock time per attempt            | `300s`     | `attempt_timeout`            | Bounds single-run hangs inside the sandbox.                                                                   |
-| Total evaluation wall-clock time       | `1,500s`   | `total_timeout`              | Fits `4 × 300s = 1,200s` of attempts (incl. infra retries) plus `300s` setup/diff/parsing overhead.           |
+| Limit                                  | Value      | `incompleteReason`           | Reason                                                                                                                                                 |
+| -------------------------------------- | ---------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Tests per attempt (`AttemptTests`)     | `2,000`    | `tests_limit_exceeded`       | Supports medium open-source suites (10× challenge mode's `200`) while bounding parsing and storage.                                                    |
+| Distinct comparisons (`base ∪ head`)   | `4,000`    | `comparisons_limit_exceeded` | Covers the worst case where 2,000 base tests and 2,000 head tests are completely disjoint.                                                             |
+| Findings per evaluation                | `200`      | `findings_limit_exceeded`    | Aggregated `test.*` / `diff.*` findings use 1 slot per rule, so even 2,000 failures never overflow `200`.                                              |
+| Evidence pointers per finding          | `1..5`     | `invalid_report`             | Grounded findings without unbounded arrays; `totalCount` + `evidenceTruncated` preserve true counts.                                                   |
+| Test `id` length                       | `64` chars | `invalid_report`             | Matches `^[a-z0-9-]{1,64}$` used in Vetted's feedback validator (`packages/feedback/src/render.ts`).                                                   |
+| Raw combined stdout + stderr (PR mode) | `16 MiB`   | `output_limit_exceeded`      | Parsed **incrementally via streaming** to avoid buffering 16 MiB in worker RAM. _(Planned — see note below.)_                                          |
+| Redacted log tail per attempt          | `64 KiB`   | _(not incomplete)_           | Stored as `attempt_log_tail` artifact for dashboard debugging only; deleted with the evaluation; **never** posted to GitHub. Redaction is best effort. |
+| `EvaluationSummary` JSON size          | `2 MiB`    | `payload_limit_exceeded`     | Bounds PostgreSQL summary row (see exact JSON arithmetic below).                                                                                       |
+| `AttemptTests` JSON size (each)        | `5 MiB`    | `payload_limit_exceeded`     | Fits `2,000` worst-case escaped `TestResult` records (see exact JSON arithmetic below).                                                                |
+| `ComparisonList` JSON size             | `4 MiB`    | `payload_limit_exceeded`     | Fits `4,000` worst-case escaped `TestComparison` records (see exact JSON arithmetic below).                                                            |
+| Attempts per side (`base`/`head`)      | `2` total  | _(not incomplete)_           | Includes `infra_error` and confirmation retries (`4` runs max). Sets `unconfirmedChange: true` if capped.                                              |
+| Wall-clock time per attempt            | `300s`     | `attempt_timeout`            | Bounds single-run hangs inside the sandbox.                                                                                                            |
+| Total evaluation wall-clock time       | `1,500s`   | `total_timeout`              | Fits `4 × 300s = 1,200s` of attempts (incl. infra retries) plus `300s` setup/diff/parsing overhead.                                                    |
 
 **Current sandbox support vs planned raw output limit:** Today, `@grader/sandbox` enforces `SANDBOX_LIMIT_DEFAULTS.maxOutputBytes = 256 KiB` (`262,144 B`) and `SANDBOX_LIMIT_MAXIMA.maxOutputBytes = 1 MiB` (`1,048,576 B`) in `packages/sandbox/src/types.ts`, and `OutputCollector` (`packages/sandbox/src/output-collector.ts`) buffers stdout/stderr in memory. Raising the ceiling to **`16 MiB` (`16,777,216 B`) with streaming line-by-line parsing** is a **planned change** for PR review mode (not built yet); challenge mode's `1 MiB` maximum remains unchanged.
 
@@ -884,10 +892,10 @@ Because every free-text field is capped in **escaped JSON UTF-8 bytes**, multi-b
   - `ComparisonList` (`4,000` comparisons + wrapper + commas): **`3,044,089 B` (`2.903 MiB`)** -> cap **`4 MiB` (`4,194,304 B`)**
 - **`Finding` (max, 5 `EvidencePointer`s + `totalCount` + `evidenceTruncated`):** **`7,046 B`**
   - `200` findings + commas: **`1,409,399 B`**
-- **`AttemptSummary` (max):** **`766 B`** (`4 × 766 = 3,064 B`)
+- **`AttemptSummary` (max, incl. `logTailRef`):** **`~950 B`** (`4 × 950 = 3,800 B`)
 - **`changedTestFiles` (max, 100 × `256 B`):** **`25,901 B`**
-- **`EvaluationSummary` total (max, incl. `~1,500 B` metadata/refs):** **`1,439,864 B` (`1.373 MiB`)** -> cap **`2 MiB` (`2,097,152 B`)**
-- **Combined worst-case per evaluation (all artifacts):** `2 + (4 × 5) + 4 = 26 MiB` hard ceiling.
+- **`EvaluationSummary` total (max, incl. `~1,500 B` metadata/refs):** **`~1,440,600 B` (`1.374 MiB`)** -> cap **`2 MiB` (`2,097,152 B`)**
+- **Combined worst-case per evaluation (all artifacts):** `2 + (4 × 5) + 4 + (4 × 0.0625) = 26.25 MiB` hard ceiling.
 
 ## 4. Untrusted PR Data: Validation and Display
 
@@ -904,8 +912,8 @@ Every value originating from a PR run (test `suite`, `name`, `summary`, `excerpt
 
 ### Display Rules
 
-- **GitHub Check Run / PR comments:** Render exclusively from fixed templates, integer `summaryCounts`, finding `totalCount`, validated `ruleId` codes, and canonical `testId`s (`^[a-z0-9-]{1,64}$`). Never echo raw test `name`, `summary`, `message`, `excerpt`, unapproved file paths, usernames, `@` mentions, `#` references, URLs, HTML, or numeric scores (consistent with ADR-013). Render a clean-looking summary only when all five positive conditions in Section 2.4 hold; always show skipped counts and note when `testFilesChanged === true`.
-- **Dashboard:** Render every untrusted string strictly as an escaped React text node (never `dangerouslySetInnerHTML` or Markdown/HTML parsing). Always display the provenance badge (`"reported by the PR run"`, `"base config"`, `"diff analysis"`, or `"system"`), indicate when any `*Truncated` flag or `unconfirmedChange` is `true`, and never turn untrusted text into clickable links. Pair with strict Content-Security-Policy headers (gap tracked in `docs/threat-model.md` `T-32`).
+- **GitHub Check Run / PR comments:** Render exclusively from fixed templates, integer `summaryCounts`, finding `totalCount`, validated `ruleId` codes, and canonical `testId`s (`^[a-z0-9-]{1,64}$`). Never echo raw test `name`, `summary`, `message`, `excerpt`, `attempt_log_tail` contents, unapproved file paths, usernames, `@` mentions, `#` references, URLs, HTML, or numeric scores (consistent with ADR-013). Render a clean-looking summary only when all five positive conditions in Section 2.4 hold; always show skipped counts and note when `testFilesChanged === true`.
+- **Dashboard:** Render every untrusted string (including any `attempt_log_tail` artifact) strictly as an escaped React text node (never `dangerouslySetInnerHTML` or Markdown/HTML parsing). Always display the provenance badge (`"reported by the PR run"`, `"base config"`, `"diff analysis"`, or `"system"`), indicate when any `*Truncated` flag or `unconfirmedChange` is `true`, and never turn untrusted text into clickable links. Pair with strict Content-Security-Policy headers (gap tracked in `docs/threat-model.md` `T-32`). Redacted log tails are **dashboard-only**, deleted with their evaluation, and **redaction is best effort** (novel secret formats may survive pattern matching, so never treat stored log tails as safe to share publicly).
 - **Logs:** Emit single-line JSON via Pino; omit full test arrays, `summary`, `excerpt`, and raw stdout/stderr from application logs.
 
 ## 5. Impact on ADR-015 Open Questions
@@ -930,7 +938,7 @@ Every value originating from a PR run (test `suite`, `name`, `summary`, `excerpt
 
 - No failure observed on `head` — even inside an unfinished attempt, partial build failure, or duplicate-ID collision — can disappear silently or look like `removed`/`fixed`/`passed`.
 - Aggregating test findings (`totalCount` + up to 5 evidence pointers) keeps `EvaluationSummary` bounded even when thousands of tests fail.
-- Escaped UTF-8 JSON byte caps eliminate worst-case expansion surprises (`2 + 4×5 + 4 = 26 MiB` hard ceiling per evaluation).
+- Escaped UTF-8 JSON byte caps eliminate worst-case expansion surprises (`2 + 4×5 + 4 + 4×0.0625 = 26.25 MiB` hard ceiling per evaluation).
 - Raising raw output to `16 MiB` with streaming parsing (once built) accommodates verbose open-source test runners without buffering raw output in worker memory.
 
 ### Costs and Risks

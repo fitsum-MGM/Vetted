@@ -1,6 +1,13 @@
 import type { PrismaClient } from './generated/prisma/client.js';
 
 const ALL_TABLES = [
+  'pr_review_findings',
+  'pr_review_attempts',
+  'pr_review_artifacts',
+  'pr_review_evaluations',
+  'pr_review_contributors',
+  'pr_review_projects',
+  'registered_repos',
   'audit_log',
   'submission_statuses',
   'pr_comments',
