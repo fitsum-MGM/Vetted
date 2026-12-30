@@ -129,7 +129,13 @@ describe.runIf(process.env.RUN_DOCKER_TESTS === '1')(
         limits: { memoryMb: 128, pids: 32, timeoutMs: 10_000 },
       });
 
-      expect(result.oomKilled || result.timedOut).toBe(true);
+      // Under cgroup v2 with --init (tini), an OOM-killed child process can cause
+      // tini to exit 137 (SIGKILL) while Docker still reports State.OOMKilled as false.
+      const killedByOom = result.oomKilled || (result.exitCode === 137 && !result.outputTruncated);
+      expect(
+        killedByOom || result.timedOut,
+        `expected cgroup OOM or timeout, got exitCode=${String(result.exitCode)} signal=${String(result.signal)} oomKilled=${String(result.oomKilled)} timedOut=${String(result.timedOut)} outputTruncated=${String(result.outputTruncated)} durationMs=${String(result.durationMs)} stderr=${JSON.stringify(result.stderr.slice(0, 500))}`,
+      ).toBe(true);
     });
 
     it('blocks fork bomb via PidsLimit without starving host PIDs', async () => {
