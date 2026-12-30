@@ -480,6 +480,15 @@ function sanitizeItems(rawItems: readonly string[] | undefined): string[] | unde
   return safe.sort((a, b) => a.localeCompare(b));
 }
 
+function hasMissingEntryFinding(findings: readonly Finding[]): boolean {
+  return findings.some((finding) => finding.code === 'missing_entry');
+}
+
+const MISSING_ENTRY_QUALITY_FINDING =
+  'Missing entry file; code quality could not be evaluated (0 pts)';
+const MISSING_ENTRY_HYGIENE_FINDING =
+  'Missing entry file; repository hygiene could not be evaluated (0 pts)';
+
 function computeHygiene(
   findings: readonly Finding[],
   config: ScoringConfig,
@@ -493,6 +502,7 @@ function computeHygiene(
     items?: string[];
   }> = [];
   const explanationFindings: string[] = [];
+  const missingEntry = hasMissingEntryFinding(findings);
 
   const sortedFindings = [...findings].sort((a, b) => a.code.localeCompare(b.code));
   let hasCommittedNodeModulesFinding = false;
@@ -551,6 +561,11 @@ function computeHygiene(
     }
   }
 
+  if (missingEntry) {
+    score = 0;
+    explanationFindings.push(MISSING_ENTRY_HYGIENE_FINDING);
+  }
+
   if (explanationFindings.length === 0) {
     explanationFindings.push('No repository hygiene issues detected');
   }
@@ -586,8 +601,13 @@ export function scoreRun(input: ScoreRunInput, config: ScoringConfig): ScoreResu
   const functional = computeFunctional(input.report, config);
   const checklist = computeChecklist(input.report);
   const hygiene = computeHygiene(input.findings, config, input.quality);
+  const missingEntry = hasMissingEntryFinding(input.findings);
   const hasQuality = input.quality !== undefined;
-  const qualityComputed = hasQuality ? scoreQualityCategory(input.quality) : null;
+  const qualityComputed = hasQuality
+    ? missingEntry
+      ? { score: 0, findings: [MISSING_ENTRY_QUALITY_FINDING] }
+      : scoreQualityCategory(input.quality)
+    : null;
   const docComputed = hasQuality ? scoreDocumentationCategory(input.quality) : null;
   const qualityScoreH = qualityComputed !== null ? BigInt(qualityComputed.score) * 100n : 0n;
   const docScoreH = docComputed !== null ? BigInt(docComputed.score) * 100n : 0n;
@@ -706,7 +726,7 @@ export function scoreRun(input: ScoreRunInput, config: ScoringConfig): ScoreResu
         notes: hygiene.notes,
         details: {
           penaltiesApplied: hygiene.penaltiesApplied,
-          ...(hasQuality ? { findings: hygiene.findings } : {}),
+          ...(hasQuality || missingEntry ? { findings: hygiene.findings } : {}),
         },
       },
       quality:
