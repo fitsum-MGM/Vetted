@@ -167,4 +167,129 @@ describe('Quality, hygiene, and documentation category scoring', () => {
     expect(runResult.categories.quality.status).toBe('not_measured');
     expect(runResult.categories.documentation.status).toBe('not_measured');
   });
+
+  it('scores quality and hygiene as 0 with readable explanations when findings include missing_entry', () => {
+    const missingEntryFindings: Finding[] = [{ code: 'missing_entry', level: 'error' }];
+    const emptyQuality: QualityResult = {
+      lint: { errorCount: 0, warningCount: 0, findings: [] },
+      complexity: { maxComplexity: 0, averageComplexity: 0, highComplexityFiles: [] },
+      hygiene: { hasNodeModules: false, hasEnvFile: false, potentialSecretsCount: 0, findings: [] },
+      documentation: { hasReadme: false, hasSetupInstructions: false, findings: [] },
+    };
+
+    const withQuality = scoreRun(
+      { report: null, findings: missingEntryFindings, quality: emptyQuality },
+      DEFAULT_SCORING_CONFIG,
+    );
+    expect(withQuality.total).toBe(0);
+    expect(withQuality.categories.quality.status).toBe('measured');
+    expect(withQuality.categories.quality.score).toBe(0);
+    expect(withQuality.categories.quality.contribution).toBe(0);
+    expect(withQuality.categories.quality.details).toMatchObject({
+      findings: ['Missing entry file; code quality could not be evaluated (0 pts)'],
+    });
+    expect(withQuality.categories.hygiene.score).toBe(0);
+    expect(withQuality.categories.hygiene.contribution).toBe(0);
+    expect(withQuality.categories.hygiene.notes).toContain('missing_entry');
+    expect(withQuality.categories.hygiene.details.findings).toContain(
+      'Missing entry file; repository hygiene could not be evaluated (0 pts)',
+    );
+
+    // Without quality analysis (partial scoring), hygiene is still 0 with a readable explanation.
+    const withoutQuality = scoreRun(
+      { report: null, findings: missingEntryFindings },
+      DEFAULT_SCORING_CONFIG,
+    );
+    expect(withoutQuality.partial).toBe(true);
+    expect(withoutQuality.total).toBe(0);
+    expect(withoutQuality.categories.quality.status).toBe('not_measured');
+    expect(withoutQuality.categories.hygiene.score).toBe(0);
+    expect(withoutQuality.categories.hygiene.notes).toContain('missing_entry');
+    expect(withoutQuality.categories.hygiene.details.findings).toContain(
+      'Missing entry file; repository hygiene could not be evaluated (0 pts)',
+    );
+
+    // Other findings (e.g. wrong_port) keep existing behavior unchanged.
+    const wrongPort = scoreRun(
+      {
+        report: null,
+        findings: [{ code: 'wrong_port', level: 'error' }],
+        quality: emptyQuality,
+      },
+      DEFAULT_SCORING_CONFIG,
+    );
+    expect(wrongPort.categories.quality.score).toBe(100);
+    expect(wrongPort.categories.hygiene.score).toBe(100);
+    expect(wrongPort.total).toBe(30);
+  });
+
+  it('keeps previously stored scoreBreakdown JSON without hygiene.details.findings valid', () => {
+    const legacyStored = {
+      scoringVersion: 1,
+      total: 30,
+      partial: false,
+      unmeasured: [],
+      notes: [],
+      tests: { passed: 0, total: 0 },
+      categories: {
+        functional: {
+          status: 'measured',
+          weight: 50,
+          effectiveWeight: 50,
+          score: 0,
+          contribution: 0,
+          notes: ['no_tests'],
+          details: { earnedPoints: 0, possiblePoints: 0, tests: [] },
+        },
+        checklist: {
+          status: 'measured',
+          weight: 15,
+          effectiveWeight: 15,
+          score: 0,
+          contribution: 0,
+          notes: ['no_requirements'],
+          details: { satisfied: [], unsatisfied: [] },
+        },
+        hygiene: {
+          status: 'measured',
+          weight: 10,
+          effectiveWeight: 10,
+          score: 100,
+          contribution: 10,
+          notes: ['missing_entry'],
+          details: { penaltiesApplied: [] },
+        },
+        quality: {
+          status: 'measured',
+          weight: 20,
+          effectiveWeight: 20,
+          score: 100,
+          contribution: 20,
+          notes: [],
+          details: {
+            errorCount: 0,
+            warningCount: 0,
+            maxComplexity: 0,
+            averageComplexity: 0,
+            highComplexityFiles: [],
+            findings: ['No lint or complexity issues detected'],
+          },
+        },
+        documentation: {
+          status: 'measured',
+          weight: 5,
+          effectiveWeight: 5,
+          score: 0,
+          contribution: 0,
+          notes: [],
+          details: {
+            hasReadme: false,
+            hasSetupInstructions: false,
+            findings: ['Missing README.md at repository root'],
+          },
+        },
+      },
+    };
+    expect(scoreResultSchema.parse(legacyStored).total).toBe(30);
+  });
 });

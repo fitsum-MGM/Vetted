@@ -8,10 +8,13 @@ on:
     paths:
       - 'packages/sandbox/**'
       - 'packages/runners/**'
+      - 'packages/scoring/**'
+      - 'packages/db/**'
       - 'challenges/node-crud/**'
       - 'fixtures/challenges/go-tasks-api/**'
       - 'apps/worker/src/runner-registry.ts'
       - 'apps/worker/src/runner-handler.ts'
+      - 'apps/worker/src/runner-handler.docker.test.ts'
       - 'apps/worker/src/go-tasks-api.integration.test.ts'
       - '.github/workflows/sandbox-hostile.yml'
   push:
@@ -20,10 +23,13 @@ on:
     paths:
       - 'packages/sandbox/**'
       - 'packages/runners/**'
+      - 'packages/scoring/**'
+      - 'packages/db/**'
       - 'challenges/node-crud/**'
       - 'fixtures/challenges/go-tasks-api/**'
       - 'apps/worker/src/runner-registry.ts'
       - 'apps/worker/src/runner-handler.ts'
+      - 'apps/worker/src/runner-handler.docker.test.ts'
       - 'apps/worker/src/go-tasks-api.integration.test.ts'
       - '.github/workflows/sandbox-hostile.yml'
   schedule:
@@ -42,6 +48,20 @@ jobs:
     name: sandbox-hostile
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres_ci_password
+          POSTGRES_DB: grader_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d grader_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -64,8 +84,8 @@ jobs:
       - name: Build node-crud dependency image
         run: npm run challenge:build:node-crud
 
-      - name: Build sandbox, runners, scoring, and similarity packages
-        run: npm run build --workspace=packages/shared --workspace=packages/sandbox --workspace=packages/runners --workspace=packages/scoring --workspace=packages/similarity
+      - name: Build packages and worker
+        run: npm run build
 
       - name: Run sandbox and runner Docker tests
         env:
@@ -73,6 +93,12 @@ jobs:
         run: |
           npm test --workspace=packages/sandbox
           npm test --workspace=packages/runners
+
+      - name: Run runner-handler Docker integration test
+        env:
+          SANDBOX_TESTS: '1'
+          TEST_DATABASE_URL: postgresql://postgres:postgres_ci_password@localhost:5432/grader_test
+        run: npx vitest run --project '@grader/worker' apps/worker/src/runner-handler.docker.test.ts
 
       - name: Run go-tasks-api end-to-end Docker test
         env:

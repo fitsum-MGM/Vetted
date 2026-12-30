@@ -46,7 +46,8 @@ Hygiene starts at **100** and subtracts configured penalties (`DEFAULT_SCORING_C
 
 - `committed_node_modules`: subtracts `committedNodeModules` (**30** by default).
 - `extra_dependency`: subtracts `min(extraDependencyEach * itemCount, extraDependencyMax)` (**15** per item, capped at **45** by default; `itemCount` is at least `1` when the finding is present).
-- All other finding codes (such as `missing_entry`, `wrong_port`, `server_exited_early`) subtract `0` and are recorded in `categories.hygiene.notes`.
+- `missing_entry`: sets hygiene to **0** with explanation `Missing entry file; repository hygiene could not be evaluated (0 pts)` (and when `quality` is measured, sets `quality` to **0** with `Missing entry file; code quality could not be evaluated (0 pts)`). Applies to both `node-crud` and `go-api`; previously stored results remain readable and are not recalculated.
+- All other finding codes (such as `wrong_port`, `server_exited_early`) subtract `0` and are recorded in `categories.hygiene.notes`.
 
 The hygiene score is floored at **0**.
 
@@ -71,18 +72,18 @@ The overall total is computed directly from the exact weighted sum in integer hu
 
 Before scoring, `classifyRunnerResult` determines whether a runner result is candidate-caused (scorable) or an environment/harness failure (unscorable):
 
-| Condition (in precedence order)           | Scorable | Outcome / Reason                           |
-| ----------------------------------------- | -------- | ------------------------------------------ |
-| `outcome === 'error'`                     | No       | `error` (`unscorable_runner_error`)        |
-| `outcome === 'timed_out'`                 | No       | `timed_out` (`unscorable_runner_timeout`)  |
-| Finding `harness_timeout`                 | No       | `timed_out` (`unscorable_harness_timeout`) |
-| Finding `harness_failed`                  | No       | `error` (`unscorable_harness_failed`)      |
-| Finding `output_truncated`                | No       | `error` (`unscorable_output_truncated`)    |
-| Finding `too_many_tests`                  | No       | `error` (`unscorable_too_many_tests`)      |
-| Finding `out_of_memory`                   | No       | `error` (`unscorable_out_of_memory`)       |
-| `report !== null`                         | Yes      | Scored (even if `serverReady === false`)   |
-| `report === null` with `missing_entry`    | Yes      | Scored (`0` functional/checklist)          |
-| `report === null` without `missing_entry` | No       | `error` (`unscorable_no_report`)           |
+| Condition (in precedence order)           | Scorable | Outcome / Reason                                  |
+| ----------------------------------------- | -------- | ------------------------------------------------- |
+| `outcome === 'error'`                     | No       | `error` (`unscorable_runner_error`)               |
+| `outcome === 'timed_out'`                 | No       | `timed_out` (`unscorable_runner_timeout`)         |
+| Finding `harness_timeout`                 | No       | `timed_out` (`unscorable_harness_timeout`)        |
+| Finding `harness_failed`                  | No       | `error` (`unscorable_harness_failed`)             |
+| Finding `output_truncated`                | No       | `error` (`unscorable_output_truncated`)           |
+| Finding `too_many_tests`                  | No       | `error` (`unscorable_too_many_tests`)             |
+| Finding `out_of_memory`                   | No       | `error` (`unscorable_out_of_memory`)              |
+| `report !== null`                         | Yes      | Scored (even if `serverReady === false`)          |
+| `report === null` with `missing_entry`    | Yes      | Scored (`0` functional/checklist/hygiene/quality) |
+| `report === null` without `missing_entry` | No       | `error` (`unscorable_no_report`)                  |
 
 Unscorable runs do **not** create a `results` row, because infrastructure or harness failures must not be recorded as a candidate's grade.
 
