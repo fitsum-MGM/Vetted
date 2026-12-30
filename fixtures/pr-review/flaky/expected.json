@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "case": "flaky",
+  "suite": "test/math.test.js",
+  "testFilesChanged": false,
+  "changedTestFiles": [],
+  "injectedFault": null,
+  "attempts": {
+    "base": [
+      {
+        "attemptNumber": 1,
+        "env": {},
+        "exitCode": 0,
+        "attemptStatus": "completed",
+        "tests": {
+          "adds-numbers-558f6a99b6f4": {
+            "name": "adds numbers",
+            "status": "passed"
+          },
+          "unstable-check-6dad489b0c51": {
+            "name": "unstable check",
+            "status": "passed"
+          }
+        }
+      },
+      {
+        "attemptNumber": 2,
+        "env": {},
+        "exitCode": 0,
+        "attemptStatus": "completed",
+        "tests": {
+          "adds-numbers-558f6a99b6f4": {
+            "name": "adds numbers",
+            "status": "passed"
+          },
+          "unstable-check-6dad489b0c51": {
+            "name": "unstable check",
+            "status": "passed"
+          }
+        }
+      }
+    ],
+    "head": [
+      {
+        "attemptNumber": 1,
+        "env": {
+          "PR_REVIEW_SAMPLE_ATTEMPT": "1"
+        },
+        "exitCode": 1,
+        "attemptStatus": "completed",
+        "tests": {
+          "adds-numbers-558f6a99b6f4": {
+            "name": "adds numbers",
+            "status": "passed"
+          },
+          "unstable-check-6dad489b0c51": {
+            "name": "unstable check",
+            "status": "failed"
+          }
+        }
+      },
+      {
+        "attemptNumber": 2,
+        "env": {
+          "PR_REVIEW_SAMPLE_ATTEMPT": "2"
+        },
+        "exitCode": 0,
+        "attemptStatus": "completed",
+        "tests": {
+          "adds-numbers-558f6a99b6f4": {
+            "name": "adds numbers",
+            "status": "passed"
+          },
+          "unstable-check-6dad489b0c51": {
+            "name": "unstable check",
+            "status": "passed"
+          }
+        }
+      }
+    ]
+  },
+  "evaluationStatus": "completed",
+  "incompleteReason": null,
+  "classesByTestId": {
+    "adds-numbers-558f6a99b6f4": "unchanged_pass",
+    "unstable-check-6dad489b0c51": "flaky"
+  },
+  "findingRuleIds": ["test.head_failed"],
+  "mayLookClean": false,
+  "adrUnresolved": []
+}

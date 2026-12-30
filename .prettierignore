@@ -5,3 +5,5 @@ coverage
 packages/db/src/generated
 # Challenge fixtures are deliberately odd or hostile
 challenges/node-crud
+# PR review acceptance samples include intentional syntax/load errors
+fixtures/pr-review
