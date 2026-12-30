@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "case": "stable-fail",
+  "suite": "test/math.test.js",
+  "testFilesChanged": false,
+  "changedTestFiles": [],
+  "injectedFault": null,
+  "attempts": {
+    "base": [
+      {
+        "attemptNumber": 1,
+        "env": {},
+        "exitCode": 1,
+        "attemptStatus": "completed",
+        "tests": {
+          "adds-numbers-558f6a99b6f4": {
+            "name": "adds numbers",
+            "status": "passed"
+          },
+          "handles-negative-sum-3983768baff8": {
+            "name": "handles negative sum",
+            "status": "failed"
+          }
+        }
+      }
+    ],
+    "head": [
+      {
+        "attemptNumber": 1,
+        "env": {},
+        "exitCode": 1,
+        "attemptStatus": "completed",
+        "tests": {
+          "adds-numbers-558f6a99b6f4": {
+            "name": "adds numbers",
+            "status": "passed"
+          },
+          "handles-negative-sum-3983768baff8": {
+            "name": "handles negative sum",
+            "status": "failed"
+          }
+        }
+      }
+    ]
+  },
+  "evaluationStatus": "completed",
+  "incompleteReason": null,
+  "classesByTestId": {
+    "adds-numbers-558f6a99b6f4": "unchanged_pass",
+    "handles-negative-sum-3983768baff8": "already_failing"
+  },
+  "findingRuleIds": [],
+  "mayLookClean": false,
+  "adrUnresolved": []
+}

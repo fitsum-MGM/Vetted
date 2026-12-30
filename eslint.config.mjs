@@ -22,6 +22,7 @@ export default tseslint.config(
       'apps/dashboard/.next/**',
       'packages/db/src/generated/**',
       'challenges/node-crud/**',
+      'fixtures/pr-review/**',
     ],
   },
 

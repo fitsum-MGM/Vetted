@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "case": "infrastructure-error",
+  "suite": "test/math.test.js",
+  "testFilesChanged": false,
+  "changedTestFiles": [],
+  "injectedFault": {
+    "kind": "missing_image",
+    "phase": "before_launch",
+    "description": "The test harness injects a missing sandbox Docker image fault before launching either base or head. Both sample repos pass when executed directly with node --test because repository code cannot be trusted to signal infrastructure_error."
+  },
+  "attempts": {
+    "base": [],
+    "head": []
+  },
+  "evaluationStatus": "infrastructure_error",
+  "incompleteReason": null,
+  "classesByTestId": {},
+  "findingRuleIds": [],
+  "mayLookClean": false,
+  "adrUnresolved": []
+}

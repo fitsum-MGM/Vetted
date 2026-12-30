@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "case": "stable-pass",
+  "suite": "test/math.test.js",
+  "testFilesChanged": false,
+  "changedTestFiles": [],
+  "injectedFault": null,
+  "attempts": {
+    "base": [
+      {
+        "attemptNumber": 1,
+        "env": {},
+        "exitCode": 0,
+        "attemptStatus": "completed",
+        "tests": {
+          "adds-numbers-558f6a99b6f4": {
+            "name": "adds numbers",
+            "status": "passed"
+          },
+          "subtracts-numbers-330e00a1a7bf": {
+            "name": "subtracts numbers",
+            "status": "passed"
+          }
+        }
+      }
+    ],
+    "head": [
+      {
+        "attemptNumber": 1,
+        "env": {},
+        "exitCode": 0,
+        "attemptStatus": "completed",
+        "tests": {
+          "adds-numbers-558f6a99b6f4": {
+            "name": "adds numbers",
+            "status": "passed"
+          },
+          "subtracts-numbers-330e00a1a7bf": {
+            "name": "subtracts numbers",
+            "status": "passed"
+          }
+        }
+      }
+    ]
+  },
+  "evaluationStatus": "completed",
+  "incompleteReason": null,
+  "classesByTestId": {
+    "adds-numbers-558f6a99b6f4": "unchanged_pass",
+    "subtracts-numbers-330e00a1a7bf": "unchanged_pass"
+  },
+  "findingRuleIds": [],
+  "mayLookClean": true,
+  "adrUnresolved": []
+}
