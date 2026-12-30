@@ -66,6 +66,52 @@
   ```
 - Inspect `audit_log` (`action = 'retention.purge'`) for `submissions`, `logs`, and `candidates` deleted counts.
 
+### Recovering from a Failed `20261229133000_pr_review_mode` Duplicate-Repo Preflight
+
+The `20261229133000_pr_review_mode` migration starts with a preflight check before creating any tables, types, indexes, or triggers. If existing `challenges` rows collide case-insensitively on `repo`, `prisma migrate deploy` aborts with:
+
+```text
+Cannot enable case-insensitive repository exclusivity: duplicate challenges found (case-insensitive): <repo_list>
+```
+
+No PR review tables are created and existing `challenges` rows are untouched, but Prisma records the migration as failed in `_prisma_migrations`, blocking further deploys until resolved.
+
+1. **Back up the database** before changing challenge records.
+2. **Inspect the colliding rows** and their referencing counts:
+   ```sql
+   SELECT c.id, c.name, c.repo, LOWER(c.repo) AS repo_lower, c.created_at,
+          (SELECT COUNT(*) FROM submissions s WHERE s.challenge_id = c.id) AS submission_count,
+          (SELECT COUNT(*) FROM pr_comments p WHERE p.challenge_id = c.id) AS pr_comment_count
+   FROM challenges c
+   WHERE LOWER(c.repo) IN (
+     SELECT LOWER(repo)
+     FROM challenges
+     GROUP BY LOWER(repo)
+     HAVING COUNT(*) > 1
+   )
+   ORDER BY LOWER(c.repo), c.created_at;
+   ```
+3. **Eliminate the duplicates** in a transaction:
+   - If the rows represent the **same** repository, pick one canonical `id` (with the desired repo casing), reassign any rows in `submissions` and `pr_comments` from the duplicate `id` to the canonical `id` (resolving any conflicts on `submissions(challenge_id, candidate_id, commit_sha)` or `pr_comments(challenge_id, pr_number)` because foreign keys use `ON DELETE RESTRICT`), then delete the duplicate challenge row.
+   - If the rows represent **distinct** repositories, rename the non-canonical `repo` value to its correct `owner/name`.
+4. **Confirm zero case-insensitive duplicates remain:**
+   ```sql
+   SELECT LOWER(repo) AS repo_lower, COUNT(*)
+   FROM challenges
+   GROUP BY LOWER(repo)
+   HAVING COUNT(*) > 1;
+   ```
+5. **Mark the failed migration as rolled back** (use `--rolled-back`, not `--applied`, because the preflight aborted before any DDL ran):
+   ```bash
+   DATABASE_URL="$DATABASE_URL" npm exec --workspace=packages/db -- \
+     prisma migrate resolve --rolled-back 20261229133000_pr_review_mode
+   ```
+6. **Re-run `prisma migrate deploy`** and verify the migration completes and backfills `registered_repos`:
+   ```bash
+   DATABASE_URL="$DATABASE_URL" npm run db:migrate:deploy --workspace=packages/db
+   DATABASE_URL="$DATABASE_URL" npm exec --workspace=packages/db -- prisma migrate status
+   ```
+
 ## 4. Running the Adversarial Security Suite
 
 Run the adversarial container containment suite only on a development or staging worker host (never on a live production worker handling candidate traffic):

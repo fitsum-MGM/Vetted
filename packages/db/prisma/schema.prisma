@@ -154,13 +154,14 @@ model SimilarityFlag {
 }
 
 model User {
-  id               String            @id @default(uuid()) @db.Uuid
-  email            String            @unique
-  passwordHash     String            @map("password_hash")
-  role             UserRole
-  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz
-  auditLogs        AuditLog[]
-  scoreAdjustments ScoreAdjustment[]
+  id                         String               @id @default(uuid()) @db.Uuid
+  email                      String               @unique
+  passwordHash               String               @map("password_hash")
+  role                       UserRole
+  createdAt                  DateTime             @default(now()) @map("created_at") @db.Timestamptz
+  auditLogs                  AuditLog[]
+  scoreAdjustments           ScoreAdjustment[]
+  approvedPrReviewEvaluations PrReviewEvaluation[]
 
   @@map("users")
 }
@@ -174,4 +175,297 @@ model AuditLog {
   user      User?    @relation(fields: [userId], references: [id], onDelete: Restrict)
 
   @@map("audit_log")
+}
+
+// ---------------------------------------------------------------------------
+// PR Review Mode (ADR-015, ADR-016)
+// ---------------------------------------------------------------------------
+
+enum RepoKind {
+  challenge
+  pr_review
+
+  @@map("repo_kind")
+}
+
+enum PrReviewApprovalStatus {
+  not_required
+  awaiting_approval
+  approved
+  rejected
+
+  @@map("pr_review_approval_status")
+}
+
+enum PrReviewExecutionStatus {
+  pending
+  queued
+  running
+  finished
+  cancelled
+
+  @@map("pr_review_execution_status")
+}
+
+enum PrReviewSource {
+  sandbox
+  github_actions
+
+  @@map("pr_review_source")
+}
+
+enum PrReviewProvenance {
+  reported_by_pr_run
+
+  @@map("pr_review_provenance")
+}
+
+enum PrReviewEvaluationStatus {
+  completed
+  incomplete
+  infrastructure_error
+
+  @@map("pr_review_evaluation_status")
+}
+
+enum PrReviewIncompleteReason {
+  tests_limit_exceeded
+  comparisons_limit_exceeded
+  findings_limit_exceeded
+  output_limit_exceeded
+  payload_limit_exceeded
+  attempt_timeout
+  total_timeout
+  invalid_report
+
+  @@map("pr_review_incomplete_reason")
+}
+
+enum PrReviewAttemptTarget {
+  base
+  head
+
+  @@map("pr_review_attempt_target")
+}
+
+enum PrReviewAttemptRunner {
+  node_test @map("node-test")
+  go_test   @map("go-test")
+  custom
+
+  @@map("pr_review_attempt_runner")
+}
+
+enum PrReviewAttemptStatus {
+  completed
+  install_failed
+  build_failed
+  unexplained_exit_failure
+  incomplete
+  timed_out
+  oom_killed
+  infra_error
+
+  @@map("pr_review_attempt_status")
+}
+
+enum PrReviewArtifactKind {
+  attempt_tests
+  comparison_list
+  attempt_log_tail
+
+  @@map("pr_review_artifact_kind")
+}
+
+enum PrReviewFindingCategory {
+  test_regression
+  test_modified
+  config_issue
+  static_analysis
+  hygiene
+  security
+  runtime
+
+  @@map("pr_review_finding_category")
+}
+
+enum PrReviewFindingSeverity {
+  info
+  low
+  medium
+  high
+  critical
+
+  @@map("pr_review_finding_severity")
+}
+
+enum PrReviewFindingProvenance {
+  base_config
+  reported_by_pr_run
+  diff_analysis
+  system
+
+  @@map("pr_review_finding_provenance")
+}
+
+/// Trigger-maintained registry enforcing case-insensitive mutual exclusivity
+/// between `challenges` and `pr_review_projects`.
+model RegisteredRepo {
+  repoLower String   @id @map("repo_lower")
+  kind      RepoKind
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@map("registered_repos")
+}
+
+model PrReviewProject {
+  id             String               @id @default(uuid()) @db.Uuid
+  name           String
+  repo           String               @unique
+  githubRepoId   BigInt?              @unique @map("github_repo_id")
+  installationId BigInt?              @map("installation_id")
+  defaultBranch  String               @map("default_branch")
+  enabled        Boolean              @default(true)
+  config         Json
+  createdAt      DateTime             @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime             @updatedAt @map("updated_at") @db.Timestamptz
+  evaluations    PrReviewEvaluation[]
+
+  @@map("pr_review_projects")
+}
+
+model PrReviewContributor {
+  id             String               @id @default(uuid()) @db.Uuid
+  githubUserId   BigInt               @unique @map("github_user_id")
+  githubUsername String               @map("github_username")
+  createdAt      DateTime             @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime             @updatedAt @map("updated_at") @db.Timestamptz
+  evaluations    PrReviewEvaluation[]
+
+  @@index([githubUsername])
+  @@map("pr_review_contributors")
+}
+
+model PrReviewEvaluation {
+  id                        String                    @id @default(uuid()) @db.Uuid
+  schemaVersion             Int                       @default(1) @map("schema_version")
+  projectId                 String                    @map("project_id") @db.Uuid
+  contributorId             String                    @map("contributor_id") @db.Uuid
+  prNumber                  Int                       @map("pr_number")
+  baseSha                   String                    @map("base_sha")
+  headSha                   String                    @map("head_sha")
+  runSequence               Int                       @default(1) @map("run_sequence")
+  source                    PrReviewSource
+  externalRunId             String?                   @map("external_run_id")
+  provenance                PrReviewProvenance        @default(reported_by_pr_run)
+  approvalStatus            PrReviewApprovalStatus    @map("approval_status")
+  approvedByUserId          String?                   @map("approved_by_user_id") @db.Uuid
+  approvedByGithubUserId    BigInt?                   @map("approved_by_github_user_id")
+  approvedAt                DateTime?                 @map("approved_at") @db.Timestamptz
+  rejectedAt                DateTime?                 @map("rejected_at") @db.Timestamptz
+  executionStatus           PrReviewExecutionStatus   @default(pending) @map("execution_status")
+  configSource              Json?                     @map("config_source")
+  status                    PrReviewEvaluationStatus?
+  incompleteReason          PrReviewIncompleteReason? @map("incomplete_reason")
+  unconfirmedChange         Boolean                   @default(false) @map("unconfirmed_change")
+  testFilesChanged          Boolean                   @default(false) @map("test_files_changed")
+  changedTestFiles          Json                      @default("[]") @map("changed_test_files")
+  changedTestFilesTotal     Int                       @default(0) @map("changed_test_files_total")
+  changedTestFilesTruncated Boolean                   @default(false) @map("changed_test_files_truncated")
+  comparisonsArtifactId     String?                   @unique @map("comparisons_artifact_id") @db.Uuid
+  comparisonsCount          Int                       @default(0) @map("comparisons_count")
+  findingsLimitExceeded     Boolean                   @default(false) @map("findings_limit_exceeded")
+  summaryCounts             Json?                     @map("summary_counts")
+  totalDurationMs           Int?                      @map("total_duration_ms")
+  createdAt                 DateTime                  @default(now()) @map("created_at") @db.Timestamptz
+  completedAt               DateTime?                 @map("completed_at") @db.Timestamptz
+  project                   PrReviewProject           @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  contributor               PrReviewContributor       @relation(fields: [contributorId], references: [id], onDelete: Restrict)
+  approvedByUser            User?                     @relation(fields: [approvedByUserId], references: [id], onDelete: Restrict)
+  comparisonsArtifact       PrReviewArtifact?         @relation("EvaluationComparisonsArtifact", fields: [comparisonsArtifactId, id], references: [id, evaluationId], onDelete: Restrict)
+  attempts                  PrReviewAttempt[]
+  findings                  PrReviewFinding[]
+  artifacts                 PrReviewArtifact[]        @relation("EvaluationArtifacts")
+
+  @@unique([projectId, prNumber, baseSha, headSha, runSequence])
+  @@unique([comparisonsArtifactId, id])
+  @@index([projectId, prNumber, createdAt])
+  @@index([approvalStatus, executionStatus])
+  @@index([status])
+  @@index([contributorId])
+  @@map("pr_review_evaluations")
+}
+
+model PrReviewAttempt {
+  id                  String                    @id @default(uuid()) @db.Uuid
+  evaluationId        String                    @map("evaluation_id") @db.Uuid
+  target              PrReviewAttemptTarget
+  commitSha           String                    @map("commit_sha")
+  attemptNumber       Int                       @map("attempt_number")
+  commandId           String                    @map("command_id")
+  runner              PrReviewAttemptRunner
+  status              PrReviewAttemptStatus
+  ignoredForReduction Boolean                   @default(false) @map("ignored_for_reduction")
+  exitCode            Int?                      @map("exit_code")
+  durationMs          Int                       @map("duration_ms")
+  outputBytes         Int                       @map("output_bytes")
+  outputTruncated     Boolean                   @default(false) @map("output_truncated")
+  testsLimitExceeded  Boolean                   @default(false) @map("tests_limit_exceeded")
+  duplicateTestIds    Boolean                   @default(false) @map("duplicate_test_ids")
+  duplicateTestCount  Int                       @default(0) @map("duplicate_test_count")
+  testsCount          Int                       @default(0) @map("tests_count")
+  testsArtifactId     String?                   @unique @map("tests_artifact_id") @db.Uuid
+  logTailArtifactId   String?                   @unique @map("log_tail_artifact_id") @db.Uuid
+  incompleteReason    PrReviewIncompleteReason? @map("incomplete_reason")
+  startedAt           DateTime                  @map("started_at") @db.Timestamptz
+  finishedAt          DateTime                  @map("finished_at") @db.Timestamptz
+  evaluation          PrReviewEvaluation        @relation(fields: [evaluationId], references: [id], onDelete: Restrict)
+  testsArtifact       PrReviewArtifact?         @relation("AttemptTestsArtifact", fields: [testsArtifactId, evaluationId], references: [id, evaluationId], onDelete: Restrict)
+  logTailArtifact     PrReviewArtifact?         @relation("AttemptLogTailArtifact", fields: [logTailArtifactId, evaluationId], references: [id, evaluationId], onDelete: Restrict)
+
+  @@unique([evaluationId, target, commandId, attemptNumber])
+  @@unique([testsArtifactId, evaluationId])
+  @@unique([logTailArtifactId, evaluationId])
+  @@index([evaluationId, target])
+  @@map("pr_review_attempts")
+}
+
+model PrReviewFinding {
+  id                String                    @id @default(uuid()) @db.Uuid
+  evaluationId      String                    @map("evaluation_id") @db.Uuid
+  findingKey        String                    @map("finding_key")
+  category          PrReviewFindingCategory
+  severity          PrReviewFindingSeverity
+  ruleId            String                    @map("rule_id")
+  title             String
+  titleTruncated    Boolean                   @default(false) @map("title_truncated")
+  message           String
+  messageTruncated  Boolean                   @default(false) @map("message_truncated")
+  totalCount        Int                       @map("total_count")
+  evidenceTruncated Boolean                   @default(false) @map("evidence_truncated")
+  provenance        PrReviewFindingProvenance
+  evidence          Json
+  evaluation        PrReviewEvaluation        @relation(fields: [evaluationId], references: [id], onDelete: Restrict)
+
+  @@unique([evaluationId, findingKey])
+  @@index([evaluationId, severity])
+  @@map("pr_review_findings")
+}
+
+model PrReviewArtifact {
+  id                     String              @id @default(uuid()) @db.Uuid
+  evaluationId           String              @map("evaluation_id") @db.Uuid
+  kind                   PrReviewArtifactKind
+  payload                Bytes
+  sha256                 String              @db.Char(64)
+  bytes                  Int
+  createdAt              DateTime            @default(now()) @map("created_at") @db.Timestamptz
+  evaluation             PrReviewEvaluation  @relation("EvaluationArtifacts", fields: [evaluationId], references: [id], onDelete: Restrict)
+  comparisonsEvaluation  PrReviewEvaluation? @relation("EvaluationComparisonsArtifact")
+  testsAttempt           PrReviewAttempt?    @relation("AttemptTestsArtifact")
+  logTailAttempt         PrReviewAttempt?    @relation("AttemptLogTailArtifact")
+
+  @@unique([id, evaluationId])
+  @@index([evaluationId, kind])
+  @@map("pr_review_artifacts")
 }
