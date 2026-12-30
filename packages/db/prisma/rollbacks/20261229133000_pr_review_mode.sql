@@ -1,4 +1,9 @@
--- Manual rollback script for migration 20261229133000_pr_review_mode.
+-- Manual rollback script for PR review mode migrations:
+--   - 20261229133000_pr_review_mode
+--   - 20261230112500_pr_review_run_failed_reason
+-- PostgreSQL cannot drop an individual enum value, so rolling back
+-- 20261230112500_pr_review_run_failed_reason requires dropping the entire
+-- pr_review_incomplete_reason type as part of this PR review rollback.
 -- Existing challenge tables and rows are untouched.
 -- Back up PR review tables before running if they contain data you need to keep.
 
@@ -43,4 +48,7 @@ DROP TYPE IF EXISTS "pr_review_approval_status";
 DROP TYPE IF EXISTS "repo_kind";
 
 DELETE FROM "_prisma_migrations"
-WHERE "migration_name" = '20261229133000_pr_review_mode';
+WHERE "migration_name" IN (
+  '20261229133000_pr_review_mode',
+  '20261230112500_pr_review_run_failed_reason'
+);

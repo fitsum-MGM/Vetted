@@ -37,6 +37,8 @@ const HEAD_SHA = 'b'.repeat(40);
 const ALT_BASE_SHA = 'c'.repeat(40);
 const MIGRATIONS_DIR = resolve(__dirname, '../prisma/migrations');
 const PR_REVIEW_MIGRATION_DIR = '20261229133000_pr_review_mode';
+const PR_REVIEW_RUN_FAILED_MIGRATION_DIR = '20261230112500_pr_review_run_failed_reason';
+const PR_REVIEW_MIGRATION_DIRS = [PR_REVIEW_MIGRATION_DIR, PR_REVIEW_RUN_FAILED_MIGRATION_DIR];
 const ROLLBACK_SQL_PATH = resolve(
   __dirname,
   '../prisma/rollbacks/20261229133000_pr_review_mode.sql',
@@ -576,6 +578,19 @@ describe('PR review mode schema, exclusivity, repository, and purge', () => {
           },
         ],
         [
+          'completed with run_failed reason',
+          {
+            execution_status: 'finished',
+            status: 'completed',
+            incomplete_reason: 'run_failed',
+            completed_at: now,
+          },
+        ],
+        [
+          'null status with run_failed reason',
+          { execution_status: 'pending', status: null, incomplete_reason: 'run_failed' },
+        ],
+        [
           'infrastructure_error with reason',
           {
             execution_status: 'finished',
@@ -639,6 +654,44 @@ describe('PR review mode schema, exclusivity, repository, and purge', () => {
         approved_at: now,
         execution_status: 'cancelled',
       });
+      await insertEval({
+        pr_number: 15,
+        approval_status: 'not_required',
+        execution_status: 'finished',
+        status: 'incomplete',
+        incomplete_reason: 'run_failed',
+        completed_at: now,
+      });
+
+      // Prisma repository path also persists an incomplete evaluation with run_failed.
+      const runFailedEval = await createPrReviewEvaluation(db, {
+        projectId: project.id,
+        contributorId: contributor.id,
+        prNumber: 16,
+        baseSha: BASE_SHA,
+        headSha: HEAD_SHA,
+        source: 'sandbox',
+        approvalStatus: 'not_required',
+        executionStatus: 'running',
+      });
+      const finishedRunFailed = await finishPrReviewEvaluation(db, {
+        evaluationId: runFailedEval.id,
+        configSource: validConfigSource(),
+        status: 'incomplete',
+        incompleteReason: 'run_failed',
+        unconfirmedChange: false,
+        testFilesChanged: false,
+        changedTestFiles: [],
+        changedTestFilesTotal: 0,
+        changedTestFilesTruncated: false,
+        comparisonsCount: 0,
+        findingsLimitExceeded: false,
+        summaryCounts: zeroCounts(),
+        totalDurationMs: 1000,
+        completedAt: new Date(runFailedEval.createdAt.getTime() + 1000),
+      });
+      expect(finishedRunFailed.status).toBe('incomplete');
+      expect(finishedRunFailed.incompleteReason).toBe('run_failed');
     } finally {
       await client.end();
     }
@@ -1798,12 +1851,25 @@ describe('PR review migration preflight, existing data, rollback, and reapply', 
       expect(beforeRollback.rows[0]?.reg_tbl).not.toBeNull();
 
       const migBefore = await client.query(
-        `SELECT "migration_name" FROM "_prisma_migrations" WHERE "migration_name" = $1`,
-        [PR_REVIEW_MIGRATION_DIR],
+        `SELECT "migration_name" FROM "_prisma_migrations"
+         WHERE "migration_name" = ANY($1::text[])
+         ORDER BY "migration_name"`,
+        [PR_REVIEW_MIGRATION_DIRS],
       );
-      expect(migBefore.rows).toHaveLength(1);
+      expect(migBefore.rows).toEqual(
+        PR_REVIEW_MIGRATION_DIRS.map((migration_name) => ({ migration_name })),
+      );
 
-      // Roll back and confirm tables and _prisma_migrations row are removed.
+      // Confirm run_failed enum value is present after initial deploy.
+      const enumBefore = await client.query<{ enumlabel: string }>(
+        `SELECT e.enumlabel
+         FROM pg_enum e
+         JOIN pg_type t ON t.oid = e.enumtypid
+         WHERE t.typname = 'pr_review_incomplete_reason' AND e.enumlabel = 'run_failed'`,
+      );
+      expect(enumBefore.rows).toEqual([{ enumlabel: 'run_failed' }]);
+
+      // Roll back and confirm tables and both _prisma_migrations rows are removed.
       const rollbackSql = readFileSync(ROLLBACK_SQL_PATH, 'utf8');
       await client.query(rollbackSql);
 
@@ -1815,12 +1881,12 @@ describe('PR review migration preflight, existing data, rollback, and reapply', 
       expect(afterRollback.rows[0]?.reg_tbl).toBeNull();
 
       const migAfter = await client.query(
-        `SELECT "migration_name" FROM "_prisma_migrations" WHERE "migration_name" = $1`,
-        [PR_REVIEW_MIGRATION_DIR],
+        `SELECT "migration_name" FROM "_prisma_migrations" WHERE "migration_name" = ANY($1::text[])`,
+        [PR_REVIEW_MIGRATION_DIRS],
       );
       expect(migAfter.rows).toHaveLength(0);
 
-      // Deploy again and confirm tables and _prisma_migrations row return.
+      // Deploy again and confirm tables, both migration rows, and run_failed return.
       runMigrateDeploy();
 
       const afterRedeploy = await client.query<{ eval_tbl: string | null; reg_tbl: string | null }>(
@@ -1831,10 +1897,22 @@ describe('PR review migration preflight, existing data, rollback, and reapply', 
       expect(afterRedeploy.rows[0]?.reg_tbl).not.toBeNull();
 
       const migRedeploy = await client.query(
-        `SELECT "migration_name" FROM "_prisma_migrations" WHERE "migration_name" = $1`,
-        [PR_REVIEW_MIGRATION_DIR],
+        `SELECT "migration_name" FROM "_prisma_migrations"
+         WHERE "migration_name" = ANY($1::text[])
+         ORDER BY "migration_name"`,
+        [PR_REVIEW_MIGRATION_DIRS],
       );
-      expect(migRedeploy.rows).toHaveLength(1);
+      expect(migRedeploy.rows).toEqual(
+        PR_REVIEW_MIGRATION_DIRS.map((migration_name) => ({ migration_name })),
+      );
+
+      const enumAfter = await client.query<{ enumlabel: string }>(
+        `SELECT e.enumlabel
+         FROM pg_enum e
+         JOIN pg_type t ON t.oid = e.enumtypid
+         WHERE t.typname = 'pr_review_incomplete_reason' AND e.enumlabel = 'run_failed'`,
+      );
+      expect(enumAfter.rows).toEqual([{ enumlabel: 'run_failed' }]);
     } finally {
       await client.end();
     }

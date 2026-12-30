@@ -123,7 +123,7 @@ One execution of a single target (`base` or `head`) for one base-config command.
 2. `'oom_killed'`: Attempt container was killed by cgroup OOM (`State.OOMKilled === true`).
 3. `'timed_out'`: Attempt hit its `300s` wall-clock timeout and was killed.
 4. `'install_failed'`: Dependency installation exited non-zero (even if cached/partial output existed).
-5. `'build_failed'`: **Any** package or test file failed to compile, build, or load — **even if other packages or test files ran and reported normal test failures**.
+5. `'build_failed'`: **Any** package or test file failed to compile, build, or load (including a test file or package load failure such as a `SyntaxError` or missing import) — **even if other packages or test files ran and reported normal test failures**. A test file or package load failure marks the attempt `'build_failed'` and is **not** recorded as a `TestResult` (even if a test runner such as `node --test` emits a file-level failure line for it).
 6. `'unexplained_exit_failure'`: The test run aborted or exited non-zero with no reported `failed` or `error` test explaining that exit (for example, crash in teardown, `os.Exit(1)`, uncaught exception outside a test case, or suppressed runner output).
 7. `'incomplete'`: Parsing failed or a structural limit was exceeded (`tests_limit_exceeded`, `output_limit_exceeded`, `payload_limit_exceeded`, `invalid_report`, `total_timeout`).
 8. `'completed'`: Install, build, load, and test execution all finished cleanly within limits, and either exit code was `0` or every non-zero exit is explained by reported `failed`/`error` tests.
@@ -200,6 +200,8 @@ Every finding must carry `1..5` verifiable `EvidencePointer` items. No numeric s
 | `test.fixed_in_modified_file` | `test_modified`   | `medium`   | Yes (1/eval) | `class === 'fixed'` and `testFileChanged === 'yes'` (a "fix" may be a weakened or rewritten assertion).                                                                   |
 | `test.removed`                | `test_modified`   | `medium`   | Yes (1/eval) | `class === 'removed'` (present on `base`, absent on completed `head`).                                                                                                    |
 | `diff.tests_modified`         | `test_modified`   | `info`     | Yes (1/eval) | PR diff modifies one or more test files or test configs relative to `baseSha`.                                                                                            |
+
+**Non-OOM infrastructure faults:** Non-OOM infrastructure faults (such as a missing image, Docker daemon error, or failed checkout) produce **no** finding. Only OOM termination emits `run.head_oom_killed` / `run.base_oom_killed`.
 
 `EvidencePointer`:
 
@@ -759,6 +761,20 @@ Apply in order (first match wins):
 2. `'incomplete'` — **Any** non-ignored attempt on either side has `status !== 'completed'`, **or** `comparisonsCount > 4000`, **or** `findingsLimitExceeded === true`, **or** any structural/output/payload/time limit was exceeded (including `total_timeout` skipping a required confirmation retry).
 3. `'completed'` — Every non-ignored attempt on both sides has `status === 'completed'` and all structural limits passed.
 
+**Deriving `EvaluationSummary.incompleteReason` (when `status === 'incomplete'`, first match wins):**
+
+1. `'total_timeout'` — Total `1,500s` evaluation wall-clock budget was exhausted (including skipping a required confirmation retry).
+2. `'attempt_timeout'` — Any non-ignored attempt ended in `'timed_out'`.
+3. `'run_failed'` — Any non-ignored attempt ended in `'install_failed' | 'build_failed' | 'unexplained_exit_failure'`. _(Evaluation-level reason only; those attempts already carry their own `AttemptSummary.status`.)_
+4. `'invalid_report'` — Any non-ignored attempt hit `invalid_report` (missing report, malformed JSON, schema violation, or invalid finding/test ID shape).
+5. `'output_limit_exceeded'` — Any non-ignored attempt exceeded `16 MiB` combined stdout + stderr.
+6. `'tests_limit_exceeded'` — Any non-ignored attempt exceeded `2,000` tests.
+7. `'comparisons_limit_exceeded'` — `comparisonsCount > 4,000`.
+8. `'findings_limit_exceeded'` — `findingsLimitExceeded === true`.
+9. `'payload_limit_exceeded'` — Any serialized `EvaluationSummary` (`2 MiB`), `AttemptTests` (`5 MiB`), or `ComparisonList` (`4 MiB`) exceeded its byte cap.
+
+Time limits take precedence because they explain why execution stopped early; `run_failed` precedes report and limit reasons because an install/build failure or unexplained exit invalidates the run itself; `invalid_report` precedes count/size limits because malformed output cannot be trusted for counts.
+
 **Positive rule for a clean-looking GitHub check:** Although the Check Run conclusion defaults to `neutral` (ADR-015; note that `neutral` still satisfies a required status check on GitHub), the rendered title/summary may look clean **only if all** of the following hold:
 
 1. `EvaluationSummary.status === 'completed'`.
@@ -846,21 +862,22 @@ When `headConfirmedFail` is `false` and a side is non-clean:
 
 ### 3.1 Structural Limits (Exceeding -> `incomplete`)
 
-| Limit                                  | Value      | `incompleteReason`           | Reason                                                                                                                                                 |
-| -------------------------------------- | ---------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Tests per attempt (`AttemptTests`)     | `2,000`    | `tests_limit_exceeded`       | Supports medium open-source suites (10× challenge mode's `200`) while bounding parsing and storage.                                                    |
-| Distinct comparisons (`base ∪ head`)   | `4,000`    | `comparisons_limit_exceeded` | Covers the worst case where 2,000 base tests and 2,000 head tests are completely disjoint.                                                             |
-| Findings per evaluation                | `200`      | `findings_limit_exceeded`    | Aggregated `test.*` / `diff.*` findings use 1 slot per rule, so even 2,000 failures never overflow `200`.                                              |
-| Evidence pointers per finding          | `1..5`     | `invalid_report`             | Grounded findings without unbounded arrays; `totalCount` + `evidenceTruncated` preserve true counts.                                                   |
-| Test `id` length                       | `64` chars | `invalid_report`             | Matches `^[a-z0-9-]{1,64}$` used in Vetted's feedback validator (`packages/feedback/src/render.ts`).                                                   |
-| Raw combined stdout + stderr (PR mode) | `16 MiB`   | `output_limit_exceeded`      | Parsed **incrementally via streaming** to avoid buffering 16 MiB in worker RAM. _(Planned — see note below.)_                                          |
-| Redacted log tail per attempt          | `64 KiB`   | _(not incomplete)_           | Stored as `attempt_log_tail` artifact for dashboard debugging only; deleted with the evaluation; **never** posted to GitHub. Redaction is best effort. |
-| `EvaluationSummary` JSON size          | `2 MiB`    | `payload_limit_exceeded`     | Bounds PostgreSQL summary row (see exact JSON arithmetic below).                                                                                       |
-| `AttemptTests` JSON size (each)        | `5 MiB`    | `payload_limit_exceeded`     | Fits `2,000` worst-case escaped `TestResult` records (see exact JSON arithmetic below).                                                                |
-| `ComparisonList` JSON size             | `4 MiB`    | `payload_limit_exceeded`     | Fits `4,000` worst-case escaped `TestComparison` records (see exact JSON arithmetic below).                                                            |
-| Attempts per side (`base`/`head`)      | `2` total  | _(not incomplete)_           | Includes `infra_error` and confirmation retries (`4` runs max). Sets `unconfirmedChange: true` if capped.                                              |
-| Wall-clock time per attempt            | `300s`     | `attempt_timeout`            | Bounds single-run hangs inside the sandbox.                                                                                                            |
-| Total evaluation wall-clock time       | `1,500s`   | `total_timeout`              | Fits `4 × 300s = 1,200s` of attempts (incl. infra retries) plus `300s` setup/diff/parsing overhead.                                                    |
+| Limit                                  | Value      | `incompleteReason`           | Reason                                                                                                                                                        |
+| -------------------------------------- | ---------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tests per attempt (`AttemptTests`)     | `2,000`    | `tests_limit_exceeded`       | Supports medium open-source suites (10× challenge mode's `200`) while bounding parsing and storage.                                                           |
+| Distinct comparisons (`base ∪ head`)   | `4,000`    | `comparisons_limit_exceeded` | Covers the worst case where 2,000 base tests and 2,000 head tests are completely disjoint.                                                                    |
+| Findings per evaluation                | `200`      | `findings_limit_exceeded`    | Aggregated `test.*` / `diff.*` findings use 1 slot per rule, so even 2,000 failures never overflow `200`.                                                     |
+| Evidence pointers per finding          | `1..5`     | `invalid_report`             | Grounded findings without unbounded arrays; `totalCount` + `evidenceTruncated` preserve true counts.                                                          |
+| Test `id` length                       | `64` chars | `invalid_report`             | Matches `^[a-z0-9-]{1,64}$` used in Vetted's feedback validator (`packages/feedback/src/render.ts`).                                                          |
+| Raw combined stdout + stderr (PR mode) | `16 MiB`   | `output_limit_exceeded`      | Parsed **incrementally via streaming** to avoid buffering 16 MiB in worker RAM. _(Planned — see note below.)_                                                 |
+| Redacted log tail per attempt          | `64 KiB`   | _(not incomplete)_           | Stored as `attempt_log_tail` artifact for dashboard debugging only; deleted with the evaluation; **never** posted to GitHub. Redaction is best effort.        |
+| `EvaluationSummary` JSON size          | `2 MiB`    | `payload_limit_exceeded`     | Bounds PostgreSQL summary row (see exact JSON arithmetic below).                                                                                              |
+| `AttemptTests` JSON size (each)        | `5 MiB`    | `payload_limit_exceeded`     | Fits `2,000` worst-case escaped `TestResult` records (see exact JSON arithmetic below).                                                                       |
+| `ComparisonList` JSON size             | `4 MiB`    | `payload_limit_exceeded`     | Fits `4,000` worst-case escaped `TestComparison` records (see exact JSON arithmetic below).                                                                   |
+| Attempts per side (`base`/`head`)      | `2` total  | _(not incomplete)_           | Includes `infra_error` and confirmation retries (`4` runs max). Sets `unconfirmedChange: true` if capped.                                                     |
+| Wall-clock time per attempt            | `300s`     | `attempt_timeout`            | Bounds single-run hangs inside the sandbox.                                                                                                                   |
+| Total evaluation wall-clock time       | `1,500s`   | `total_timeout`              | Fits `4 × 300s = 1,200s` of attempts (incl. infra retries) plus `300s` setup/diff/parsing overhead.                                                           |
+| Non-ignored attempt run failure        | _(n/a)_    | `run_failed`                 | Evaluation-level reason when any non-ignored attempt ended in `install_failed`, `build_failed`, or `unexplained_exit_failure` (see Section 2.4 for priority). |
 
 **Current sandbox support vs planned raw output limit:** Today, `@grader/sandbox` enforces `SANDBOX_LIMIT_DEFAULTS.maxOutputBytes = 256 KiB` (`262,144 B`) and `SANDBOX_LIMIT_MAXIMA.maxOutputBytes = 1 MiB` (`1,048,576 B`) in `packages/sandbox/src/types.ts`, and `OutputCollector` (`packages/sandbox/src/output-collector.ts`) buffers stdout/stderr in memory. Raising the ceiling to **`16 MiB` (`16,777,216 B`) with streaming line-by-line parsing** is a **planned change** for PR review mode (not built yet); challenge mode's `1 MiB` maximum remains unchanged.
 
