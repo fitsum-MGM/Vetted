@@ -237,6 +237,7 @@ enum PrReviewIncompleteReason {
   attempt_timeout
   total_timeout
   invalid_report
+  run_failed
 
   @@map("pr_review_incomplete_reason")
 }
