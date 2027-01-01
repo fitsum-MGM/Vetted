@@ -967,10 +967,10 @@ describe('PR review mode schema, exclusivity, repository, and purge', () => {
         evidence: evItems,
       };
       await recordPrReviewFindings(db, evalA.id, [
-        { ...baseFinding, findingKey: 'f-111111111111' },
+        { ...baseFinding, findingKey: 'f-cd211354672b' },
       ]);
       await expect(
-        recordPrReviewFindings(db, evalA.id, [{ ...baseFinding, findingKey: 'f-222222222222' }]),
+        recordPrReviewFindings(db, evalA.id, [{ ...baseFinding, findingKey: 'f-cd211354672b' }]),
       ).rejects.toThrow();
 
       const staticFindings = await recordPrReviewFindings(db, evalA.id, [
