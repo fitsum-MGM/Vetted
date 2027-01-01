@@ -474,6 +474,7 @@ export async function recordPrReviewFindings(
         finding.evidenceTruncated ?? finding.totalCount > finding.evidence.length;
       const validatedEvidence = validatePrReviewFindingInput({
         findingKey: finding.findingKey,
+        category: finding.category,
         ruleId: finding.ruleId,
         title: finding.title,
         titleTruncated: finding.titleTruncated ?? false,

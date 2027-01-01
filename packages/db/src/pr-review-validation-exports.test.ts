@@ -54,7 +54,7 @@ describe('pr-review-validation adapter', () => {
     const packageJson = JSON.parse(
       readFileSync(new URL('../../pr-review/package.json', import.meta.url), 'utf8'),
     ) as { dependencies?: Record<string, string> };
-    expect(packageJson.dependencies ?? {}).toEqual({});
+    expect(packageJson.dependencies ?? {}).toEqual({ zod: '^4.6.7' });
 
     const source = readFileSync(
       new URL('../../pr-review/src/pr-review-validation.ts', import.meta.url),

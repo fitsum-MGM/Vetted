@@ -228,6 +228,7 @@ describe('pr-review-validation', () => {
     expect(
       validatePrReviewFindingInput({
         findingKey: 'f-cd211354672b',
+        category: 'test_regression',
         ruleId: 'test.new_failure',
         title: 'Regression',
         titleTruncated: false,
@@ -243,6 +244,7 @@ describe('pr-review-validation', () => {
     expect(() =>
       validatePrReviewFindingInput({
         findingKey: 'f-cd211354672b',
+        category: 'test_regression',
         ruleId: 'test.new_failure',
         title: 'Regression',
         titleTruncated: false,
@@ -510,7 +512,8 @@ describe('pr-review-validation', () => {
     };
     expect(() =>
       validatePrReviewFindingInput({
-        findingKey: 'f-cd211354672b',
+        findingKey: 'f-aa25fa7048c8',
+        category: 'test_modified',
         ruleId: 'diff.tests_modified',
         title: '',
         titleTruncated: false,
@@ -524,7 +527,8 @@ describe('pr-review-validation', () => {
     ).toThrow(PrReviewValidationError);
     expect(() =>
       validatePrReviewFindingInput({
-        findingKey: 'f-cd211354672b',
+        findingKey: 'f-aa25fa7048c8',
+        category: 'test_modified',
         ruleId: 'diff.tests_modified',
         title: 'ok',
         titleTruncated: false,

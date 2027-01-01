@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { z } from 'zod';
 
 export type PrReviewArtifactKind = 'attempt_tests' | 'comparison_list' | 'attempt_log_tail';
 
@@ -76,13 +77,15 @@ export class PrReviewValidationError extends Error {
 
 const SHA1_HEX_RE = /^[0-9a-f]{40}$/;
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
+const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const ISO_UTC_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?Z$/;
 const REPO_FULL_NAME_RE = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 const TEST_ID_RE = /^[a-z0-9-]{1,64}$/;
 const RULE_ID_RE = /^[a-z0-9._-]{1,64}$/;
 const COMMAND_ID_RE = /^[a-z0-9._-]{1,64}$/;
 const EXTERNAL_RUN_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
 const DRIVE_LETTER_RE = /^[A-Za-z]:/;
-const URL_SCHEME_RE = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
+const URL_SCHEME_RE = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 // Reject and strip ANSI CSI/OSC/DCS/ESC/C1 sequences and Unicode bidi/zero-width formatting chars.
 const ANSI_ESCAPE_SOURCE =
   '\\u001b\\[[0-9;?]*[ -/]*[@-~]' +
@@ -123,101 +126,8 @@ const SENSITIVE_KEY_PARTS = new Set([
 const SENSITIVE_KEY_SUBSTRING_RE =
   /(?:token|secret|password|passwd|apikey|credential|privatekey|accesskey|authkey)/i;
 
-const TEST_STATUS_SET = new Set(['passed', 'failed', 'error', 'skipped', 'timeout', 'incomplete']);
-const FAILURE_CODE_SET = new Set([
-  'assertion',
-  'runtime_error',
-  'compile_error',
-  'timeout',
-  'unknown',
-]);
-const REDUCED_STATE_SET = new Set([
-  'passed',
-  'failed',
-  'skipped',
-  'timeout',
-  'flaky',
-  'run_failed',
-  'incomplete',
-  'infra_error',
-  'absent',
-]);
-const COMPARISON_CLASS_SET = new Set<string>(COMPARISON_CLASSES);
-const TEST_FILE_CHANGED_SET = new Set(['yes', 'no', 'unknown']);
-const EVIDENCE_KIND_SET = new Set(['file_line', 'command_exit', 'test_id', 'diff_path']);
-
-const CONFIG_SOURCE_KEYS = new Set(['ref', 'sha', 'path', 'sha256']);
-const SUMMARY_COUNTS_KEYS = new Set<string>(COMPARISON_CLASSES);
-const EVIDENCE_KEYS = new Set([
-  'kind',
-  'sha',
-  'path',
-  'pathTruncated',
-  'startLine',
-  'endLine',
-  'commandId',
-  'exitCode',
-  'testId',
-  'excerpt',
-  'excerptTruncated',
-]);
-const ATTEMPT_TESTS_KEYS = new Set(['schemaVersion', 'attemptId', 'tests']);
-const TEST_RESULT_KEYS = new Set([
-  'id',
-  'suite',
-  'suiteTruncated',
-  'name',
-  'nameTruncated',
-  'status',
-  'durationMs',
-  'failureCode',
-  'summary',
-  'summaryTruncated',
-  'evidence',
-  'provenance',
-]);
-const COMPARISON_LIST_KEYS = new Set(['schemaVersion', 'evaluationId', 'comparisons']);
-const TEST_COMPARISON_KEYS = new Set([
-  'testId',
-  'suite',
-  'suiteTruncated',
-  'name',
-  'nameTruncated',
-  'baseState',
-  'headState',
-  'class',
-  'testFileChanged',
-  'provenance',
-]);
-
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function assertNoUnknownKeys(
-  obj: Record<string, unknown>,
-  allowedKeys: ReadonlySet<string>,
-  context: string,
-): void {
-  for (const key of Object.keys(obj)) {
-    if (!allowedKeys.has(key)) {
-      throw new PrReviewValidationError(`${context} contains unknown key "${key}"`);
-    }
-  }
-}
-
-function assertIntegerInRange(value: unknown, min: number, max: number, field: string): number {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
-    throw new PrReviewValidationError(`${field} must be an integer between ${min} and ${max}`);
-  }
-  return value;
-}
-
-function assertBoolean(value: unknown, field: string): boolean {
-  if (typeof value !== 'boolean') {
-    throw new PrReviewValidationError(`${field} must be a boolean`);
-  }
-  return value;
 }
 
 function hasDisallowedControlChars(value: string, allowNewlines: boolean): boolean {
@@ -518,9 +428,9 @@ export function assertSafeText(
   return value;
 }
 
-export function assertSafeRepoPath(value: unknown, field: string): string {
+function assertSafeRelativePath(value: unknown, field: string, maxEscapedBytes: number): string {
   const path = assertSafeText(value, {
-    maxEscapedBytes: PR_REVIEW_LIMITS.maxPathBytes,
+    maxEscapedBytes,
     allowNewlines: false,
     field,
   });
@@ -540,41 +450,23 @@ export function assertSafeRepoPath(value: unknown, field: string): string {
   return path;
 }
 
+export function assertSafeRepoPath(value: unknown, field: string): string {
+  return assertSafeRelativePath(value, field, PR_REVIEW_LIMITS.maxPathBytes);
+}
+
 export function validateConfigSource(value: unknown): ConfigSource {
-  if (!isPlainObject(value)) {
-    throw new PrReviewValidationError('configSource must be an object');
-  }
-  assertNoUnknownKeys(value, CONFIG_SOURCE_KEYS, 'configSource');
-  if (value.ref !== 'base') {
-    throw new PrReviewValidationError('configSource.ref must be "base"');
-  }
-  const sha = assertSha1Hex(value.sha, 'configSource.sha');
-  const path = assertSafeRepoPath(value.path, 'configSource.path');
-  const sha256 = assertSha256Hex(value.sha256, 'configSource.sha256');
-  return { ref: 'base', sha, path, sha256 };
+  return parseContract(ConfigSourceSchema, value, 'configSource');
 }
 
 export function validateSummaryCounts(value: unknown, expectedTotal?: number): SummaryCounts {
-  if (!isPlainObject(value)) {
-    throw new PrReviewValidationError('summaryCounts must be an object');
-  }
-  assertNoUnknownKeys(value, SUMMARY_COUNTS_KEYS, 'summaryCounts');
-  const counts = {} as SummaryCounts;
-  let sum = 0;
-  for (const key of COMPARISON_CLASSES) {
-    const count = assertIntegerInRange(
-      value[key],
-      0,
-      PR_REVIEW_LIMITS.maxComparisons,
-      `summaryCounts.${key}`,
-    );
-    counts[key] = count;
-    sum += count;
-  }
-  if (expectedTotal !== undefined && sum !== expectedTotal) {
-    throw new PrReviewValidationError(
-      `summaryCounts sum (${sum}) must match comparisonsCount (${expectedTotal})`,
-    );
+  const counts = parseContract(SummaryCountsSchema, value, 'summaryCounts');
+  if (expectedTotal !== undefined) {
+    const sum = COMPARISON_CLASSES.reduce((total, key) => total + counts[key], 0);
+    if (sum !== expectedTotal) {
+      throw new PrReviewValidationError(
+        `summaryCounts sum (${sum}) must match comparisonsCount (${expectedTotal})`,
+      );
+    }
   }
   return counts;
 }
@@ -584,103 +476,36 @@ export function validateChangedTestFiles(
   total: number,
   truncated: boolean,
 ): string[] {
-  if (!Array.isArray(files)) {
-    throw new PrReviewValidationError('changedTestFiles must be an array');
-  }
-  if (files.length > PR_REVIEW_LIMITS.maxChangedTestFiles) {
-    throw new PrReviewValidationError(
-      `changedTestFiles must not exceed ${PR_REVIEW_LIMITS.maxChangedTestFiles} entries`,
-    );
-  }
-  if (!Number.isInteger(total) || total < files.length) {
-    throw new PrReviewValidationError('changedTestFilesTotal must be >= changedTestFiles.length');
-  }
-  if (truncated !== total > files.length) {
-    throw new PrReviewValidationError(
-      'changedTestFilesTruncated must equal (changedTestFilesTotal > changedTestFiles.length)',
-    );
-  }
-  return files.map((entry, idx) => assertSafeRepoPath(entry, `changedTestFiles[${idx}]`));
+  const parsed = parseContract(
+    ChangedTestFilesSchema,
+    {
+      changedTestFiles: files,
+      changedTestFilesTotal: total,
+      changedTestFilesTruncated: truncated,
+    },
+    'changedTestFiles',
+  );
+  return parsed.changedTestFiles;
+}
+
+function normalizeEvidencePointer(evidence: EvidencePointer): EvidencePointer {
+  return {
+    kind: evidence.kind,
+    sha: evidence.sha,
+    path: evidence.path ?? null,
+    pathTruncated: evidence.pathTruncated,
+    startLine: evidence.startLine ?? null,
+    endLine: evidence.endLine ?? null,
+    commandId: evidence.commandId ?? null,
+    exitCode: evidence.exitCode ?? null,
+    testId: evidence.testId ?? null,
+    excerpt: evidence.excerpt ?? null,
+    excerptTruncated: evidence.excerptTruncated,
+  };
 }
 
 export function validateEvidencePointer(value: unknown): EvidencePointer {
-  if (!isPlainObject(value)) {
-    throw new PrReviewValidationError('evidence item must be an object');
-  }
-  assertNoUnknownKeys(value, EVIDENCE_KEYS, 'evidence');
-  if (typeof value.kind !== 'string' || !EVIDENCE_KIND_SET.has(value.kind)) {
-    throw new PrReviewValidationError('evidence.kind is invalid');
-  }
-  const kind = value.kind as EvidencePointer['kind'];
-  const sha = assertSha1Hex(value.sha, 'evidence.sha');
-  const pathTruncated = assertBoolean(value.pathTruncated, 'evidence.pathTruncated');
-  const excerptTruncated = assertBoolean(value.excerptTruncated, 'evidence.excerptTruncated');
-
-  const path =
-    value.path === undefined || value.path === null
-      ? null
-      : assertSafeRepoPath(value.path, 'evidence.path');
-  const startLine =
-    value.startLine === undefined || value.startLine === null
-      ? null
-      : assertIntegerInRange(value.startLine, 1, Number.MAX_SAFE_INTEGER, 'evidence.startLine');
-  const endLine =
-    value.endLine === undefined || value.endLine === null
-      ? null
-      : assertIntegerInRange(
-          value.endLine,
-          startLine ?? 1,
-          Number.MAX_SAFE_INTEGER,
-          'evidence.endLine',
-        );
-  const commandId =
-    value.commandId === undefined || value.commandId === null
-      ? null
-      : assertCommandId(value.commandId, 'evidence.commandId');
-  const exitCode =
-    value.exitCode === undefined || value.exitCode === null
-      ? null
-      : assertIntegerInRange(value.exitCode, -1, 255, 'evidence.exitCode');
-  const testId =
-    value.testId === undefined || value.testId === null
-      ? null
-      : typeof value.testId === 'string' && TEST_ID_RE.test(value.testId)
-        ? value.testId
-        : (() => {
-            throw new PrReviewValidationError('evidence.testId must match ^[a-z0-9-]{1,64}$');
-          })();
-  const excerpt =
-    value.excerpt === undefined || value.excerpt === null
-      ? null
-      : assertSafeText(value.excerpt, {
-          maxEscapedBytes: PR_REVIEW_LIMITS.maxExcerptBytes,
-          allowNewlines: true,
-          field: 'evidence.excerpt',
-        });
-
-  if ((kind === 'file_line' || kind === 'diff_path') && path === null) {
-    throw new PrReviewValidationError(`evidence.path is required for kind "${kind}"`);
-  }
-  if (kind === 'command_exit' && commandId === null) {
-    throw new PrReviewValidationError('evidence.commandId is required for kind "command_exit"');
-  }
-  if (kind === 'test_id' && testId === null) {
-    throw new PrReviewValidationError('evidence.testId is required for kind "test_id"');
-  }
-
-  return {
-    kind,
-    sha,
-    path,
-    pathTruncated,
-    startLine,
-    endLine,
-    commandId,
-    exitCode,
-    testId,
-    excerpt,
-    excerptTruncated,
-  };
+  return normalizeEvidencePointer(parseContract(EvidencePointerSchema, value, 'evidence'));
 }
 
 export interface ValidatedArtifactMetadata {
@@ -691,60 +516,6 @@ export interface ValidatedArtifactMetadata {
   testsCount?: number;
   comparisonsCount?: number;
   comparisonCounts?: SummaryCounts;
-}
-
-function validateTestResult(value: unknown, index: number): void {
-  if (!isPlainObject(value)) {
-    throw new PrReviewValidationError(`tests[${index}] must be an object`);
-  }
-  assertNoUnknownKeys(value, TEST_RESULT_KEYS, `tests[${index}]`);
-  if (typeof value.id !== 'string' || !TEST_ID_RE.test(value.id)) {
-    throw new PrReviewValidationError(`tests[${index}].id must match ^[a-z0-9-]{1,64}$`);
-  }
-  assertSafeText(value.suite, {
-    minLength: 1,
-    maxEscapedBytes: PR_REVIEW_LIMITS.maxSuiteBytes,
-    allowNewlines: false,
-    field: `tests[${index}].suite`,
-  });
-  assertBoolean(value.suiteTruncated, `tests[${index}].suiteTruncated`);
-  assertSafeText(value.name, {
-    minLength: 1,
-    maxEscapedBytes: PR_REVIEW_LIMITS.maxNameBytes,
-    allowNewlines: false,
-    field: `tests[${index}].name`,
-  });
-  assertBoolean(value.nameTruncated, `tests[${index}].nameTruncated`);
-  if (typeof value.status !== 'string' || !TEST_STATUS_SET.has(value.status)) {
-    throw new PrReviewValidationError(`tests[${index}].status is invalid`);
-  }
-  assertIntegerInRange(
-    value.durationMs,
-    0,
-    PR_REVIEW_LIMITS.maxAttemptDurationMs,
-    `tests[${index}].durationMs`,
-  );
-  if (
-    value.failureCode !== undefined &&
-    value.failureCode !== null &&
-    (typeof value.failureCode !== 'string' || !FAILURE_CODE_SET.has(value.failureCode))
-  ) {
-    throw new PrReviewValidationError(`tests[${index}].failureCode is invalid`);
-  }
-  if (value.summary !== undefined && value.summary !== null) {
-    assertSafeText(value.summary, {
-      maxEscapedBytes: PR_REVIEW_LIMITS.maxSummaryBytes,
-      allowNewlines: true,
-      field: `tests[${index}].summary`,
-    });
-  }
-  assertBoolean(value.summaryTruncated, `tests[${index}].summaryTruncated`);
-  if (value.evidence !== undefined && value.evidence !== null) {
-    validateEvidencePointer(value.evidence);
-  }
-  if (value.provenance !== 'reported_by_pr_run') {
-    throw new PrReviewValidationError(`tests[${index}].provenance must be "reported_by_pr_run"`);
-  }
 }
 
 function parseStrictJsonObject(
@@ -819,109 +590,35 @@ export function validateArtifactPayload(
   const parsed = parseStrictJsonObject(payload, kind);
 
   if (kind === 'attempt_tests') {
-    assertNoUnknownKeys(parsed, ATTEMPT_TESTS_KEYS, 'AttemptTests');
-    if (parsed.schemaVersion !== PR_REVIEW_LIMITS.schemaVersion) {
-      throw new PrReviewValidationError('AttemptTests.schemaVersion must be 1');
-    }
-    if (typeof parsed.attemptId !== 'string' || parsed.attemptId.length === 0) {
-      throw new PrReviewValidationError('AttemptTests.attemptId must be a non-empty string');
-    }
-    if (!Array.isArray(parsed.tests)) {
-      throw new PrReviewValidationError('AttemptTests.tests must be an array');
-    }
-    if (parsed.tests.length > PR_REVIEW_LIMITS.maxTestsPerAttempt) {
-      throw new PrReviewValidationError(
-        `AttemptTests.tests exceeds ${PR_REVIEW_LIMITS.maxTestsPerAttempt} items`,
-      );
-    }
-    for (let i = 0; i < parsed.tests.length; i += 1) {
-      validateTestResult(parsed.tests[i], i);
-    }
-    return { sha256, bytes, attemptId: parsed.attemptId, testsCount: parsed.tests.length };
+    const attemptTests = parseContract(AttemptTestsSchema, parsed, 'AttemptTests');
+    return {
+      sha256,
+      bytes,
+      attemptId: attemptTests.attemptId,
+      testsCount: attemptTests.tests.length,
+    };
   }
 
-  assertNoUnknownKeys(parsed, COMPARISON_LIST_KEYS, 'ComparisonList');
-  if (parsed.schemaVersion !== PR_REVIEW_LIMITS.schemaVersion) {
-    throw new PrReviewValidationError('ComparisonList.schemaVersion must be 1');
-  }
-  if (typeof parsed.evaluationId !== 'string' || parsed.evaluationId.length === 0) {
-    throw new PrReviewValidationError('ComparisonList.evaluationId must be a non-empty string');
-  }
-  if (!Array.isArray(parsed.comparisons)) {
-    throw new PrReviewValidationError('ComparisonList.comparisons must be an array');
-  }
-  if (parsed.comparisons.length > PR_REVIEW_LIMITS.maxComparisons) {
-    throw new PrReviewValidationError(
-      `ComparisonList.comparisons exceeds ${PR_REVIEW_LIMITS.maxComparisons} items`,
-    );
-  }
-
-  const seenIds = new Set<string>();
+  const comparisonList = parseContract(ComparisonListSchema, parsed, 'ComparisonList');
   const comparisonCounts = Object.fromEntries(
     COMPARISON_CLASSES.map((cls) => [cls, 0]),
   ) as SummaryCounts;
-
-  for (let i = 0; i < parsed.comparisons.length; i += 1) {
-    const item: unknown = parsed.comparisons[i];
-    if (!isPlainObject(item)) {
-      throw new PrReviewValidationError(`comparisons[${i}] must be an object`);
-    }
-    assertNoUnknownKeys(item, TEST_COMPARISON_KEYS, `comparisons[${i}]`);
-    if (typeof item.testId !== 'string' || !TEST_ID_RE.test(item.testId)) {
-      throw new PrReviewValidationError(`comparisons[${i}].testId must match ^[a-z0-9-]{1,64}$`);
-    }
-    if (seenIds.has(item.testId)) {
-      throw new PrReviewValidationError(`comparisons contains duplicate testId "${item.testId}"`);
-    }
-    seenIds.add(item.testId);
-    assertSafeText(item.suite, {
-      minLength: 1,
-      maxEscapedBytes: PR_REVIEW_LIMITS.maxSuiteBytes,
-      allowNewlines: false,
-      field: `comparisons[${i}].suite`,
-    });
-    assertBoolean(item.suiteTruncated, `comparisons[${i}].suiteTruncated`);
-    assertSafeText(item.name, {
-      minLength: 1,
-      maxEscapedBytes: PR_REVIEW_LIMITS.maxNameBytes,
-      allowNewlines: false,
-      field: `comparisons[${i}].name`,
-    });
-    assertBoolean(item.nameTruncated, `comparisons[${i}].nameTruncated`);
-    if (typeof item.baseState !== 'string' || !REDUCED_STATE_SET.has(item.baseState)) {
-      throw new PrReviewValidationError(`comparisons[${i}].baseState is invalid`);
-    }
-    if (typeof item.headState !== 'string' || !REDUCED_STATE_SET.has(item.headState)) {
-      throw new PrReviewValidationError(`comparisons[${i}].headState is invalid`);
-    }
-    if (typeof item.class !== 'string' || !COMPARISON_CLASS_SET.has(item.class)) {
-      throw new PrReviewValidationError(`comparisons[${i}].class is invalid`);
-    }
-    if (
-      typeof item.testFileChanged !== 'string' ||
-      !TEST_FILE_CHANGED_SET.has(item.testFileChanged)
-    ) {
-      throw new PrReviewValidationError(`comparisons[${i}].testFileChanged is invalid`);
-    }
-    if (item.provenance !== 'reported_by_pr_run') {
-      throw new PrReviewValidationError(
-        `comparisons[${i}].provenance must be "reported_by_pr_run"`,
-      );
-    }
-    comparisonCounts[item.class as ComparisonClass] += 1;
+  for (const comparison of comparisonList.comparisons) {
+    comparisonCounts[comparison.class] += 1;
   }
 
   return {
     sha256,
     bytes,
-    evaluationId: parsed.evaluationId,
-    comparisonsCount: parsed.comparisons.length,
+    evaluationId: comparisonList.evaluationId,
+    comparisonsCount: comparisonList.comparisons.length,
     comparisonCounts,
   };
 }
 
 export interface PrReviewFindingValidationInput {
   findingKey: string;
+  category?: PrReviewFindingCategory;
   ruleId: string;
   title: string;
   titleTruncated: boolean;
@@ -936,40 +633,743 @@ export interface PrReviewFindingValidationInput {
 export function validatePrReviewFindingInput(
   input: PrReviewFindingValidationInput,
 ): EvidencePointer[] {
-  if (!TEST_ID_RE.test(input.findingKey)) {
-    throw new PrReviewValidationError('findingKey must match ^[a-z0-9-]{1,64}$');
-  }
-  if (!RULE_ID_RE.test(input.ruleId)) {
-    throw new PrReviewValidationError('ruleId must match ^[a-z0-9._-]{1,64}$');
-  }
-  assertSafeText(input.title, {
-    minLength: 1,
-    maxEscapedBytes: PR_REVIEW_LIMITS.maxTitleBytes,
-    allowNewlines: false,
-    field: 'title',
-  });
-  assertSafeText(input.message, {
-    minLength: 1,
-    maxEscapedBytes: PR_REVIEW_LIMITS.maxMessageBytes,
-    allowNewlines: true,
-    field: 'message',
-  });
-  if (!Array.isArray(input.evidence)) {
-    throw new PrReviewValidationError('evidence must be an array');
-  }
-  if (
-    input.evidence.length < PR_REVIEW_LIMITS.minEvidencePerFinding ||
-    input.evidence.length > PR_REVIEW_LIMITS.maxEvidencePerFinding
-  ) {
-    throw new PrReviewValidationError('evidence must contain between 1 and 5 items');
-  }
-  if (!Number.isInteger(input.totalCount) || input.totalCount < input.evidence.length) {
-    throw new PrReviewValidationError('totalCount must be >= evidence.length');
-  }
-  if (input.evidenceTruncated !== input.totalCount > input.evidence.length) {
-    throw new PrReviewValidationError(
-      'evidenceTruncated must equal (totalCount > evidence.length)',
-    );
-  }
-  return input.evidence.map((item) => validateEvidencePointer(item));
+  const parsed = parseContract(FindingValidationInputSchema, input, 'finding');
+  return parsed.evidence.map(normalizeEvidencePointer);
 }
+
+const PR_REVIEW_SOURCE_VALUES = ['sandbox', 'github_actions'] as const;
+const EVALUATION_STATUS_VALUES = ['completed', 'incomplete', 'infrastructure_error'] as const;
+const INCOMPLETE_REASON_VALUES = [
+  'tests_limit_exceeded',
+  'comparisons_limit_exceeded',
+  'findings_limit_exceeded',
+  'output_limit_exceeded',
+  'payload_limit_exceeded',
+  'attempt_timeout',
+  'total_timeout',
+  'invalid_report',
+  'run_failed',
+] as const;
+const ATTEMPT_TARGET_VALUES = ['base', 'head'] as const;
+const ATTEMPT_RUNNER_VALUES = ['node-test', 'go-test', 'custom'] as const;
+const ATTEMPT_STATUS_VALUES = [
+  'completed',
+  'install_failed',
+  'build_failed',
+  'unexplained_exit_failure',
+  'incomplete',
+  'timed_out',
+  'oom_killed',
+  'infra_error',
+] as const;
+const TEST_STATUS_VALUES = [
+  'passed',
+  'failed',
+  'error',
+  'skipped',
+  'timeout',
+  'incomplete',
+] as const;
+const FAILURE_CODE_VALUES = [
+  'assertion',
+  'runtime_error',
+  'compile_error',
+  'timeout',
+  'unknown',
+] as const;
+const REDUCED_STATE_VALUES = [
+  'passed',
+  'failed',
+  'skipped',
+  'timeout',
+  'flaky',
+  'run_failed',
+  'incomplete',
+  'infra_error',
+  'absent',
+] as const;
+const TEST_FILE_CHANGED_VALUES = ['yes', 'no', 'unknown'] as const;
+const ARTIFACT_KIND_VALUES = ['attempt_tests', 'comparison_list', 'attempt_log_tail'] as const;
+const EVIDENCE_KIND_VALUES = ['file_line', 'command_exit', 'test_id', 'diff_path'] as const;
+const FINDING_CATEGORY_VALUES = [
+  'test_regression',
+  'test_modified',
+  'config_issue',
+  'static_analysis',
+  'hygiene',
+  'security',
+  'runtime',
+] as const;
+export type PrReviewFindingCategory = (typeof FINDING_CATEGORY_VALUES)[number];
+const FINDING_SEVERITY_VALUES = ['info', 'low', 'medium', 'high', 'critical'] as const;
+const FINDING_PROVENANCE_VALUES = [
+  'base_config',
+  'reported_by_pr_run',
+  'diff_analysis',
+  'system',
+] as const;
+
+const MAX_ATTEMPTS_PER_SIDE = 2;
+const AGGREGATED_DIFF_TEST_RULE = 'diff.tests_modified';
+
+function schemaErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : 'value is invalid';
+}
+
+function addSchemaIssue(ctx: z.RefinementCtx, message: string, path?: (string | number)[]): void {
+  ctx.addIssue(path ? { code: 'custom', message, path } : { code: 'custom', message });
+}
+
+function parseContract<T>(schema: z.ZodType<T>, value: unknown, context: string): T {
+  const result = schema.safeParse(value);
+  if (!result.success) {
+    const firstIssue = result.error.issues[0];
+    const issuePath =
+      firstIssue && firstIssue.path.length > 0
+        ? `${context}.${firstIssue.path.map(String).join('.')}`
+        : context;
+    throw new PrReviewValidationError(`${issuePath} ${firstIssue?.message ?? 'is invalid'}`);
+  }
+  return result.data;
+}
+
+const UUID_V4_SCHEMA = z.string().regex(UUID_V4_RE, 'must be a lowercase UUID v4');
+const SHA1_SCHEMA = z.string().regex(SHA1_HEX_RE, 'must be a 40-character lowercase hex SHA');
+const SHA256_SCHEMA = z
+  .string()
+  .regex(SHA256_HEX_RE, 'must be a 64-character lowercase hex SHA-256');
+const TEST_ID_SCHEMA = z.string().regex(TEST_ID_RE, 'must match ^[a-z0-9-]{1,64}$');
+const RULE_ID_SCHEMA = z.string().regex(RULE_ID_RE, 'must match ^[a-z0-9._-]{1,64}$');
+const COMMAND_ID_SCHEMA = z.string().regex(COMMAND_ID_RE, 'must match ^[a-z0-9._-]{1,64}$');
+const EXTERNAL_RUN_ID_SCHEMA = z
+  .string()
+  .regex(EXTERNAL_RUN_ID_RE, 'must match ^[A-Za-z0-9._-]{1,128}$');
+function isValidIsoUtcTimestamp(value: string): boolean {
+  const match = ISO_UTC_RE.exec(value);
+  if (!match) {
+    return false;
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  if (month < 1 || month > 12 || day < 1 || hour > 23 || minute > 59 || second > 59) {
+    return false;
+  }
+  const leapYear = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const daysInMonth = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+  return daysInMonth !== undefined && day <= daysInMonth;
+}
+
+const ISO_UTC_SCHEMA = z
+  .string()
+  .refine(isValidIsoUtcTimestamp, 'must be an ISO-8601 UTC timestamp ending in Z');
+
+function safeTextField(options: {
+  maxEscapedBytes: number;
+  allowNewlines: boolean;
+  minLength?: number;
+  field: string;
+}) {
+  return z.string().superRefine((value, ctx) => {
+    try {
+      assertSafeText(value, options);
+    } catch (error) {
+      addSchemaIssue(ctx, schemaErrorMessage(error));
+    }
+  });
+}
+
+function safePathField(field: string, maxEscapedBytes: number = PR_REVIEW_LIMITS.maxPathBytes) {
+  return z.string().superRefine((value, ctx) => {
+    try {
+      assertSafeRelativePath(value, field, maxEscapedBytes);
+    } catch (error) {
+      addSchemaIssue(ctx, schemaErrorMessage(error));
+    }
+  });
+}
+
+function isAggregatedRule(ruleId: string): boolean {
+  return ruleId.startsWith('test.') || ruleId === AGGREGATED_DIFF_TEST_RULE;
+}
+
+function expectedAggregatedFindingId(category: string, ruleId: string): string {
+  const digest = computeSha256Hex(Buffer.from(`${category}\0${ruleId}`, 'utf8'));
+  return `f-${digest.slice(0, 12)}`;
+}
+
+const ChangedTestFileListSchema = z
+  .array(safePathField('changedTestFiles'))
+  .max(PR_REVIEW_LIMITS.maxChangedTestFiles)
+  .superRefine((files, ctx) => {
+    for (let i = 1; i < files.length; i += 1) {
+      if (files[i] <= files[i - 1]) {
+        addSchemaIssue(ctx, 'changedTestFiles must be sorted and unique', [i]);
+      }
+    }
+  });
+
+const ChangedTestFilesSchema = z
+  .object({
+    changedTestFiles: ChangedTestFileListSchema,
+    changedTestFilesTotal: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    changedTestFilesTruncated: z.boolean(),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.changedTestFilesTotal < value.changedTestFiles.length) {
+      addSchemaIssue(ctx, 'changedTestFilesTotal must be >= changedTestFiles.length', [
+        'changedTestFilesTotal',
+      ]);
+    }
+    if (
+      value.changedTestFilesTruncated !==
+      value.changedTestFilesTotal > value.changedTestFiles.length
+    ) {
+      addSchemaIssue(
+        ctx,
+        'changedTestFilesTruncated must equal (changedTestFilesTotal > changedTestFiles.length)',
+        ['changedTestFilesTruncated'],
+      );
+    }
+  });
+
+export const ArtifactRefSchema = z
+  .object({
+    kind: z.enum(ARTIFACT_KIND_VALUES),
+    id: UUID_V4_SCHEMA,
+    sha256: SHA256_SCHEMA,
+    bytes: z.number().int().min(1),
+  })
+  .strict()
+  .superRefine((ref, ctx) => {
+    const limit = getArtifactByteLimit(ref.kind);
+    if (ref.bytes > limit) {
+      addSchemaIssue(ctx, `bytes exceeds ${limit} B cap for ${ref.kind}`, ['bytes']);
+    }
+  });
+
+export type ArtifactRef = z.infer<typeof ArtifactRefSchema>;
+
+export const EvidencePointerSchema = z
+  .object({
+    kind: z.enum(EVIDENCE_KIND_VALUES),
+    sha: SHA1_SCHEMA,
+    path: safePathField('path').nullish(),
+    pathTruncated: z.boolean(),
+    startLine: z.number().int().min(1).nullish(),
+    endLine: z.number().int().min(1).nullish(),
+    commandId: COMMAND_ID_SCHEMA.nullish(),
+    exitCode: z.number().int().min(-1).max(255).nullish(),
+    testId: TEST_ID_SCHEMA.nullish(),
+    excerpt: safeTextField({
+      maxEscapedBytes: PR_REVIEW_LIMITS.maxExcerptBytes,
+      allowNewlines: true,
+      field: 'excerpt',
+    }).nullish(),
+    excerptTruncated: z.boolean(),
+  })
+  .strict()
+  .superRefine((evidence, ctx) => {
+    if (
+      (evidence.kind === 'file_line' || evidence.kind === 'diff_path') &&
+      (evidence.path === null || evidence.path === undefined)
+    ) {
+      addSchemaIssue(ctx, `path is required for kind "${evidence.kind}"`, ['path']);
+    }
+    if (
+      evidence.kind === 'command_exit' &&
+      (evidence.commandId === null || evidence.commandId === undefined)
+    ) {
+      addSchemaIssue(ctx, 'commandId is required for kind "command_exit"', ['commandId']);
+    }
+    if (
+      evidence.kind === 'test_id' &&
+      (evidence.testId === null || evidence.testId === undefined)
+    ) {
+      addSchemaIssue(ctx, 'testId is required for kind "test_id"', ['testId']);
+    }
+    if (
+      evidence.startLine !== null &&
+      evidence.startLine !== undefined &&
+      evidence.endLine !== null &&
+      evidence.endLine !== undefined &&
+      evidence.endLine < evidence.startLine
+    ) {
+      addSchemaIssue(ctx, 'endLine must be >= startLine', ['endLine']);
+    }
+  });
+
+const FindingValidationInputSchema = z
+  .object({
+    category: z.enum(FINDING_CATEGORY_VALUES).optional(),
+    findingKey: TEST_ID_SCHEMA,
+    ruleId: RULE_ID_SCHEMA,
+    title: safeTextField({
+      minLength: 1,
+      maxEscapedBytes: PR_REVIEW_LIMITS.maxTitleBytes,
+      allowNewlines: false,
+      field: 'title',
+    }),
+    titleTruncated: z.boolean(),
+    message: safeTextField({
+      minLength: 1,
+      maxEscapedBytes: PR_REVIEW_LIMITS.maxMessageBytes,
+      allowNewlines: true,
+      field: 'message',
+    }),
+    messageTruncated: z.boolean(),
+    totalCount: z.number().int().min(1),
+    evidenceTruncated: z.boolean(),
+    provenance: z.enum(FINDING_PROVENANCE_VALUES),
+    evidence: z
+      .array(EvidencePointerSchema)
+      .min(PR_REVIEW_LIMITS.minEvidencePerFinding)
+      .max(PR_REVIEW_LIMITS.maxEvidencePerFinding),
+  })
+  .strict()
+  .superRefine((finding, ctx) => {
+    if (finding.totalCount < finding.evidence.length) {
+      addSchemaIssue(ctx, 'totalCount must be >= evidence.length', ['totalCount']);
+    }
+    if (finding.evidenceTruncated !== finding.totalCount > finding.evidence.length) {
+      addSchemaIssue(ctx, 'evidenceTruncated must equal (totalCount > evidence.length)', [
+        'evidenceTruncated',
+      ]);
+    }
+    if (isAggregatedRule(finding.ruleId)) {
+      if (!finding.category) {
+        addSchemaIssue(
+          ctx,
+          `category is required to validate aggregated finding id for "${finding.ruleId}"`,
+          ['category'],
+        );
+      } else {
+        const expectedId = expectedAggregatedFindingId(finding.category, finding.ruleId);
+        if (finding.findingKey !== expectedId) {
+          addSchemaIssue(
+            ctx,
+            `aggregated finding id must be ${expectedId} for ${finding.category}/${finding.ruleId}`,
+            ['findingKey'],
+          );
+        }
+      }
+    }
+  });
+
+export const ConfigSourceSchema = z
+  .object({
+    ref: z.literal('base'),
+    sha: SHA1_SCHEMA,
+    path: safePathField('configSource.path'),
+    sha256: SHA256_SCHEMA,
+  })
+  .strict();
+
+export const SummaryCountsSchema = z
+  .object({
+    new_failure: z.number().int().min(0).max(PR_REVIEW_LIMITS.maxComparisons),
+    already_failing: z.number().int().min(0).max(PR_REVIEW_LIMITS.maxComparisons),
+    fixed: z.number().int().min(0).max(PR_REVIEW_LIMITS.maxComparisons),
+    unchanged_pass: z.number().int().min(0).max(PR_REVIEW_LIMITS.maxComparisons),
+    added: z.number().int().min(0).max(PR_REVIEW_LIMITS.maxComparisons),
+    removed: z.number().int().min(0).max(PR_REVIEW_LIMITS.maxComparisons),
+    flaky: z.number().int().min(0).max(PR_REVIEW_LIMITS.maxComparisons),
+    inconclusive: z.number().int().min(0).max(PR_REVIEW_LIMITS.maxComparisons),
+    infrastructure_error: z.number().int().min(0).max(PR_REVIEW_LIMITS.maxComparisons),
+  })
+  .strict();
+
+export const TestResultSchema = z
+  .object({
+    id: TEST_ID_SCHEMA,
+    suite: safePathField('suite', PR_REVIEW_LIMITS.maxSuiteBytes),
+    suiteTruncated: z.boolean(),
+    name: safeTextField({
+      minLength: 1,
+      maxEscapedBytes: PR_REVIEW_LIMITS.maxNameBytes,
+      allowNewlines: false,
+      field: 'name',
+    }),
+    nameTruncated: z.boolean(),
+    status: z.enum(TEST_STATUS_VALUES),
+    durationMs: z.number().int().min(0).max(PR_REVIEW_LIMITS.maxAttemptDurationMs),
+    failureCode: z.enum(FAILURE_CODE_VALUES).nullish(),
+    summary: safeTextField({
+      maxEscapedBytes: PR_REVIEW_LIMITS.maxSummaryBytes,
+      allowNewlines: true,
+      field: 'summary',
+    }).nullish(),
+    summaryTruncated: z.boolean(),
+    evidence: EvidencePointerSchema.nullish(),
+    provenance: z.literal('reported_by_pr_run'),
+  })
+  .strict();
+
+export type TestResult = z.infer<typeof TestResultSchema>;
+
+export const AttemptTestsSchema = z
+  .object({
+    schemaVersion: z.literal(PR_REVIEW_LIMITS.schemaVersion),
+    attemptId: UUID_V4_SCHEMA,
+    tests: z.array(TestResultSchema).max(PR_REVIEW_LIMITS.maxTestsPerAttempt),
+  })
+  .strict()
+  .superRefine((attemptTests, ctx) => {
+    const bytes = Buffer.byteLength(JSON.stringify(attemptTests), 'utf8');
+    if (bytes > PR_REVIEW_LIMITS.maxAttemptTestsBytes) {
+      addSchemaIssue(
+        ctx,
+        `AttemptTests (${bytes} B) exceeds ${PR_REVIEW_LIMITS.maxAttemptTestsBytes} B cap`,
+      );
+    }
+  });
+
+export type AttemptTests = z.infer<typeof AttemptTestsSchema>;
+
+export const FindingSchema = z
+  .object({
+    id: TEST_ID_SCHEMA,
+    category: z.enum(FINDING_CATEGORY_VALUES),
+    severity: z.enum(FINDING_SEVERITY_VALUES),
+    ruleId: RULE_ID_SCHEMA,
+    title: safeTextField({
+      minLength: 1,
+      maxEscapedBytes: PR_REVIEW_LIMITS.maxTitleBytes,
+      allowNewlines: false,
+      field: 'title',
+    }),
+    titleTruncated: z.boolean(),
+    message: safeTextField({
+      minLength: 1,
+      maxEscapedBytes: PR_REVIEW_LIMITS.maxMessageBytes,
+      allowNewlines: true,
+      field: 'message',
+    }),
+    messageTruncated: z.boolean(),
+    totalCount: z.number().int().min(1),
+    evidenceTruncated: z.boolean(),
+    provenance: z.enum(FINDING_PROVENANCE_VALUES),
+    evidence: z
+      .array(EvidencePointerSchema)
+      .min(PR_REVIEW_LIMITS.minEvidencePerFinding)
+      .max(PR_REVIEW_LIMITS.maxEvidencePerFinding),
+  })
+  .strict()
+  .superRefine((finding, ctx) => {
+    if (isAggregatedRule(finding.ruleId)) {
+      const expectedId = expectedAggregatedFindingId(finding.category, finding.ruleId);
+      if (finding.id !== expectedId) {
+        addSchemaIssue(
+          ctx,
+          `aggregated finding id must be ${expectedId} for ${finding.category}/${finding.ruleId}`,
+          ['id'],
+        );
+      }
+    }
+    if (finding.totalCount < finding.evidence.length) {
+      addSchemaIssue(ctx, 'totalCount must be >= evidence.length', ['totalCount']);
+    }
+    if (finding.evidenceTruncated !== finding.totalCount > finding.evidence.length) {
+      addSchemaIssue(ctx, 'evidenceTruncated must equal (totalCount > evidence.length)', [
+        'evidenceTruncated',
+      ]);
+    }
+  });
+
+export type Finding = z.infer<typeof FindingSchema>;
+
+export const AttemptSummarySchema = z
+  .object({
+    id: UUID_V4_SCHEMA,
+    target: z.enum(ATTEMPT_TARGET_VALUES),
+    commitSha: SHA1_SCHEMA,
+    attemptNumber: z.number().int().min(1).max(2),
+    commandId: COMMAND_ID_SCHEMA,
+    runner: z.enum(ATTEMPT_RUNNER_VALUES),
+    status: z.enum(ATTEMPT_STATUS_VALUES),
+    ignoredForReduction: z.boolean(),
+    exitCode: z.number().int().min(-1).max(255).nullable(),
+    durationMs: z.number().int().min(0).max(PR_REVIEW_LIMITS.maxAttemptDurationMs),
+    outputBytes: z.number().int().min(0).max(PR_REVIEW_LIMITS.maxOutputBytes),
+    outputTruncated: z.boolean(),
+    testsLimitExceeded: z.boolean(),
+    duplicateTestIds: z.boolean(),
+    duplicateTestCount: z.number().int().min(0),
+    testsCount: z.number().int().min(0).max(PR_REVIEW_LIMITS.maxTestsPerAttempt),
+    testsRef: ArtifactRefSchema.nullable(),
+    logTailRef: ArtifactRefSchema.nullable(),
+    incompleteReason: z.enum(INCOMPLETE_REASON_VALUES).nullish(),
+    startedAt: ISO_UTC_SCHEMA,
+    finishedAt: ISO_UTC_SCHEMA,
+  })
+  .strict()
+  .superRefine((attempt, ctx) => {
+    const isIncomplete = attempt.status === 'incomplete';
+    const hasReason = attempt.incompleteReason !== null && attempt.incompleteReason !== undefined;
+    if (isIncomplete && !hasReason) {
+      addSchemaIssue(ctx, 'incompleteReason is required when status is "incomplete"', [
+        'incompleteReason',
+      ]);
+    }
+    if (!isIncomplete && hasReason) {
+      addSchemaIssue(ctx, 'incompleteReason must be null unless status is "incomplete"', [
+        'incompleteReason',
+      ]);
+    }
+    if (attempt.outputTruncated && attempt.status === 'completed') {
+      addSchemaIssue(ctx, 'status must not be "completed" when outputTruncated is true', [
+        'status',
+      ]);
+    }
+    if (attempt.testsLimitExceeded && attempt.status === 'completed') {
+      addSchemaIssue(ctx, 'status must not be "completed" when testsLimitExceeded is true', [
+        'status',
+      ]);
+    }
+    if (attempt.ignoredForReduction && attempt.status !== 'infra_error') {
+      addSchemaIssue(ctx, 'ignoredForReduction is only allowed for infra_error', [
+        'ignoredForReduction',
+      ]);
+    }
+    if (attempt.duplicateTestIds !== attempt.duplicateTestCount > 0) {
+      addSchemaIssue(ctx, 'duplicateTestIds must equal (duplicateTestCount > 0)', [
+        'duplicateTestIds',
+      ]);
+    }
+    if (attempt.testsRef !== null && attempt.testsRef.kind !== 'attempt_tests') {
+      addSchemaIssue(ctx, 'testsRef.kind must be "attempt_tests"', ['testsRef', 'kind']);
+    }
+    if (attempt.logTailRef !== null && attempt.logTailRef.kind !== 'attempt_log_tail') {
+      addSchemaIssue(ctx, 'logTailRef.kind must be "attempt_log_tail"', ['logTailRef', 'kind']);
+    }
+    if ((attempt.testsRef === null) !== (attempt.testsCount === 0)) {
+      addSchemaIssue(ctx, 'testsRef must be present if and only if testsCount > 0', ['testsRef']);
+    }
+    const started = Date.parse(attempt.startedAt);
+    const finished = Date.parse(attempt.finishedAt);
+    if (!Number.isNaN(started) && !Number.isNaN(finished) && finished < started) {
+      addSchemaIssue(ctx, 'finishedAt must not precede startedAt', ['finishedAt']);
+    }
+  });
+
+export type AttemptSummary = z.infer<typeof AttemptSummarySchema>;
+
+export const TestComparisonSchema = z
+  .object({
+    testId: TEST_ID_SCHEMA,
+    suite: safePathField('suite', PR_REVIEW_LIMITS.maxSuiteBytes),
+    suiteTruncated: z.boolean(),
+    name: safeTextField({
+      minLength: 1,
+      maxEscapedBytes: PR_REVIEW_LIMITS.maxNameBytes,
+      allowNewlines: false,
+      field: 'name',
+    }),
+    nameTruncated: z.boolean(),
+    baseState: z.enum(REDUCED_STATE_VALUES),
+    headState: z.enum(REDUCED_STATE_VALUES),
+    class: z.enum(COMPARISON_CLASSES),
+    testFileChanged: z.enum(TEST_FILE_CHANGED_VALUES),
+    provenance: z.literal('reported_by_pr_run'),
+  })
+  .strict();
+
+export type TestComparison = z.infer<typeof TestComparisonSchema>;
+
+export const ComparisonListSchema = z
+  .object({
+    schemaVersion: z.literal(PR_REVIEW_LIMITS.schemaVersion),
+    evaluationId: UUID_V4_SCHEMA,
+    comparisons: z.array(TestComparisonSchema).max(PR_REVIEW_LIMITS.maxComparisons),
+  })
+  .strict()
+  .superRefine((list, ctx) => {
+    const seenTestIds = new Set<string>();
+    for (let i = 0; i < list.comparisons.length; i += 1) {
+      const testId = list.comparisons[i].testId;
+      if (seenTestIds.has(testId)) {
+        addSchemaIssue(ctx, `duplicate testId "${testId}"`, ['comparisons', i, 'testId']);
+      }
+      seenTestIds.add(testId);
+    }
+    const bytes = Buffer.byteLength(JSON.stringify(list), 'utf8');
+    if (bytes > PR_REVIEW_LIMITS.maxComparisonListBytes) {
+      addSchemaIssue(
+        ctx,
+        `ComparisonList (${bytes} B) exceeds ${PR_REVIEW_LIMITS.maxComparisonListBytes} B cap`,
+      );
+    }
+  });
+
+export type ComparisonList = z.infer<typeof ComparisonListSchema>;
+
+export const EvaluationSummarySchema = z
+  .object({
+    schemaVersion: z.literal(PR_REVIEW_LIMITS.schemaVersion),
+    id: UUID_V4_SCHEMA,
+    projectId: UUID_V4_SCHEMA,
+    prNumber: z.number().int().min(1).max(PR_REVIEW_LIMITS.maxPrNumber),
+    baseSha: SHA1_SCHEMA,
+    headSha: SHA1_SCHEMA,
+    source: z.enum(PR_REVIEW_SOURCE_VALUES),
+    externalRunId: EXTERNAL_RUN_ID_SCHEMA.nullish(),
+    provenance: z.literal('reported_by_pr_run'),
+    configSource: ConfigSourceSchema,
+    status: z.enum(EVALUATION_STATUS_VALUES),
+    incompleteReason: z.enum(INCOMPLETE_REASON_VALUES).nullish(),
+    unconfirmedChange: z.boolean(),
+    testFilesChanged: z.boolean(),
+    changedTestFiles: ChangedTestFileListSchema,
+    changedTestFilesTotal: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    changedTestFilesTruncated: z.boolean(),
+    baseAttempts: z.array(AttemptSummarySchema).max(MAX_ATTEMPTS_PER_SIDE),
+    headAttempts: z.array(AttemptSummarySchema).max(MAX_ATTEMPTS_PER_SIDE),
+    comparisonsRef: ArtifactRefSchema.nullable(),
+    comparisonsCount: z.number().int().min(0).max(PR_REVIEW_LIMITS.maxComparisons),
+    findings: z.array(FindingSchema).max(PR_REVIEW_LIMITS.maxFindings),
+    findingsLimitExceeded: z.boolean(),
+    summaryCounts: SummaryCountsSchema,
+    totalDurationMs: z.number().int().min(0).max(PR_REVIEW_LIMITS.maxTotalDurationMs),
+    createdAt: ISO_UTC_SCHEMA,
+    completedAt: ISO_UTC_SCHEMA.nullish(),
+  })
+  .strict()
+  .superRefine((summary, ctx) => {
+    const isIncomplete = summary.status === 'incomplete';
+    const hasReason = summary.incompleteReason !== null && summary.incompleteReason !== undefined;
+    if (isIncomplete && !hasReason) {
+      addSchemaIssue(ctx, 'incompleteReason is required when status is "incomplete"', [
+        'incompleteReason',
+      ]);
+    }
+    if (!isIncomplete && hasReason) {
+      addSchemaIssue(ctx, 'incompleteReason must be null unless status is "incomplete"', [
+        'incompleteReason',
+      ]);
+    }
+    if (summary.findingsLimitExceeded && summary.status === 'completed') {
+      addSchemaIssue(ctx, 'status must not be "completed" when findingsLimitExceeded is true', [
+        'status',
+      ]);
+    }
+    if (summary.changedTestFilesTotal < summary.changedTestFiles.length) {
+      addSchemaIssue(ctx, 'changedTestFilesTotal must be >= changedTestFiles.length', [
+        'changedTestFilesTotal',
+      ]);
+    }
+    if (
+      summary.changedTestFilesTruncated !==
+      summary.changedTestFilesTotal > summary.changedTestFiles.length
+    ) {
+      addSchemaIssue(
+        ctx,
+        'changedTestFilesTruncated must equal (changedTestFilesTotal > changedTestFiles.length)',
+        ['changedTestFilesTruncated'],
+      );
+    }
+    if (
+      summary.status !== 'infrastructure_error' &&
+      (summary.baseAttempts.length === 0 || summary.headAttempts.length === 0)
+    ) {
+      addSchemaIssue(
+        ctx,
+        'baseAttempts and headAttempts may be empty only for infrastructure_error',
+        ['baseAttempts'],
+      );
+    }
+    for (let i = 0; i < summary.baseAttempts.length; i += 1) {
+      const attempt = summary.baseAttempts[i];
+      if (attempt.target !== 'base') {
+        addSchemaIssue(ctx, 'baseAttempts entries must have target "base"', [
+          'baseAttempts',
+          i,
+          'target',
+        ]);
+      }
+      if (attempt.commitSha !== summary.baseSha) {
+        addSchemaIssue(ctx, 'base attempt commitSha must match baseSha', [
+          'baseAttempts',
+          i,
+          'commitSha',
+        ]);
+      }
+    }
+    for (let i = 0; i < summary.headAttempts.length; i += 1) {
+      const attempt = summary.headAttempts[i];
+      if (attempt.target !== 'head') {
+        addSchemaIssue(ctx, 'headAttempts entries must have target "head"', [
+          'headAttempts',
+          i,
+          'target',
+        ]);
+      }
+      if (attempt.commitSha !== summary.headSha) {
+        addSchemaIssue(ctx, 'head attempt commitSha must match headSha', [
+          'headAttempts',
+          i,
+          'commitSha',
+        ]);
+      }
+    }
+    if (summary.comparisonsRef !== null && summary.comparisonsRef.kind !== 'comparison_list') {
+      addSchemaIssue(ctx, 'comparisonsRef.kind must be "comparison_list"', [
+        'comparisonsRef',
+        'kind',
+      ]);
+    }
+    if ((summary.comparisonsRef === null) !== (summary.comparisonsCount === 0)) {
+      addSchemaIssue(ctx, 'comparisonsRef must be present if and only if comparisonsCount > 0', [
+        'comparisonsRef',
+      ]);
+    }
+    const countsTotal = COMPARISON_CLASSES.reduce(
+      (total, cls) => total + summary.summaryCounts[cls],
+      0,
+    );
+    if (countsTotal !== summary.comparisonsCount) {
+      addSchemaIssue(
+        ctx,
+        `summaryCounts sum (${countsTotal}) must match comparisonsCount (${summary.comparisonsCount})`,
+        ['summaryCounts'],
+      );
+    }
+    const aggregatedRules = new Set<string>();
+    for (let i = 0; i < summary.findings.length; i += 1) {
+      const finding = summary.findings[i];
+      if (isAggregatedRule(finding.ruleId)) {
+        if (aggregatedRules.has(finding.ruleId)) {
+          addSchemaIssue(ctx, `duplicate aggregated finding ruleId "${finding.ruleId}"`, [
+            'findings',
+            i,
+            'ruleId',
+          ]);
+        }
+        aggregatedRules.add(finding.ruleId);
+      }
+      for (let j = 0; j < finding.evidence.length; j += 1) {
+        const evidence = finding.evidence[j];
+        if (evidence.sha !== summary.baseSha && evidence.sha !== summary.headSha) {
+          addSchemaIssue(ctx, 'evidence.sha must match baseSha or headSha', [
+            'findings',
+            i,
+            'evidence',
+            j,
+            'sha',
+          ]);
+        }
+      }
+    }
+    const bytes = Buffer.byteLength(JSON.stringify(summary), 'utf8');
+    if (bytes > PR_REVIEW_LIMITS.maxEvaluationSummaryBytes) {
+      addSchemaIssue(
+        ctx,
+        `EvaluationSummary (${bytes} B) exceeds ${PR_REVIEW_LIMITS.maxEvaluationSummaryBytes} B cap`,
+      );
+    }
+  });
+
+export type EvaluationSummary = z.infer<typeof EvaluationSummarySchema>;
