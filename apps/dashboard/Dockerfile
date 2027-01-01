@@ -13,6 +13,7 @@ COPY packages/sandbox/package.json ./packages/sandbox/
 COPY packages/scoring/package.json ./packages/scoring/
 COPY packages/feedback/package.json ./packages/feedback/
 COPY packages/similarity/package.json ./packages/similarity/
+COPY packages/pr-review/package.json ./packages/pr-review/
 COPY packages/db/package.json ./packages/db/
 COPY apps/api/package.json ./apps/api/
 COPY apps/worker/package.json ./apps/worker/
