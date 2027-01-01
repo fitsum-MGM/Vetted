@@ -163,6 +163,18 @@ export default tseslint.config(
     },
   },
 
+  // ── Type-aware rules for packages/pr-review ──────────────────────────────
+  {
+    files: ['packages/pr-review/src/**/*.ts'],
+    extends: [...tseslint.configs.recommendedTypeChecked],
+    languageOptions: {
+      parserOptions: {
+        project: resolve(process.cwd(), 'packages/pr-review/tsconfig.lint.json'),
+        tsconfigRootDir: process.cwd(),
+      },
+    },
+  },
+
   // ── Type-aware rules for apps/api ─────────────────────────────────────────
   {
     files: ['apps/api/src/**/*.ts'],

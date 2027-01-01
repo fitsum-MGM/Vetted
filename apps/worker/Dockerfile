@@ -15,6 +15,7 @@ COPY packages/sandbox/package.json ./packages/sandbox/
 COPY packages/scoring/package.json ./packages/scoring/
 COPY packages/feedback/package.json ./packages/feedback/
 COPY packages/similarity/package.json ./packages/similarity/
+COPY packages/pr-review/package.json ./packages/pr-review/
 COPY packages/db/package.json ./packages/db/
 COPY apps/api/package.json ./apps/api/
 COPY apps/worker/package.json ./apps/worker/
@@ -41,15 +42,17 @@ COPY packages/feedback/tsconfig.json ./packages/feedback/
 COPY packages/feedback/src ./packages/feedback/src
 COPY packages/similarity/tsconfig.json ./packages/similarity/
 COPY packages/similarity/src ./packages/similarity/src
+COPY packages/pr-review/tsconfig.json ./packages/pr-review/
+COPY packages/pr-review/src ./packages/pr-review/src
 COPY packages/db/tsconfig.json packages/db/prisma.config.ts ./packages/db/
 COPY packages/db/prisma ./packages/db/prisma
 COPY packages/db/src ./packages/db/src
 COPY apps/worker/tsconfig.json ./apps/worker/
 COPY apps/worker/src ./apps/worker/src
 
-# Build in dependency order: shared, auth, github, queue, sandbox, runners, scoring -> db (after prisma generate) -> worker.
+# Build in dependency order: shared, auth, github, queue, sandbox, runners, scoring, feedback, similarity, pr-review -> db (after prisma generate) -> worker.
 RUN npm run db:generate --workspace=packages/db \
-  && npm run build --workspace=packages/shared --workspace=packages/auth --workspace=packages/github --workspace=packages/queue --workspace=packages/sandbox --workspace=packages/runners --workspace=packages/scoring --workspace=packages/feedback --workspace=packages/similarity \
+  && npm run build --workspace=packages/shared --workspace=packages/auth --workspace=packages/github --workspace=packages/queue --workspace=packages/sandbox --workspace=packages/runners --workspace=packages/scoring --workspace=packages/feedback --workspace=packages/similarity --workspace=packages/pr-review \
   && npm run build --workspace=packages/db \
   && npm run build --workspace=apps/worker
 
@@ -70,6 +73,7 @@ COPY packages/sandbox/package.json ./packages/sandbox/
 COPY packages/scoring/package.json ./packages/scoring/
 COPY packages/feedback/package.json ./packages/feedback/
 COPY packages/similarity/package.json ./packages/similarity/
+COPY packages/pr-review/package.json ./packages/pr-review/
 COPY packages/db/package.json ./packages/db/
 COPY apps/api/package.json ./apps/api/
 COPY apps/worker/package.json ./apps/worker/
@@ -86,6 +90,7 @@ COPY --from=build /app/packages/runners/dist ./packages/runners/dist
 COPY --from=build /app/packages/scoring/dist ./packages/scoring/dist
 COPY --from=build /app/packages/feedback/dist ./packages/feedback/dist
 COPY --from=build /app/packages/similarity/dist ./packages/similarity/dist
+COPY --from=build /app/packages/pr-review/dist ./packages/pr-review/dist
 COPY --from=build /app/packages/db/dist ./packages/db/dist
 COPY --from=build /app/apps/worker/dist ./apps/worker/dist
 
